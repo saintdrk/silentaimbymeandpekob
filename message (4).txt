@@ -1,0 +1,2123 @@
+-- Silent Aim for M40 + Soviet Hub UI
+-- Blame system: choose who gets credited for the kill
+
+--// SERVICES
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local player = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+--// SPECIAL USER
+local specialUser = "man_idk312"
+
+--// DEVICE DETECTION
+local autoMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+local isMobile = autoMobile
+local modeChosen = false
+
+if player.Name == specialUser then
+	isMobile = nil
+end
+
+--// THEME
+local Theme = {
+	Background = Color3.fromRGB(35, 5, 5),
+	BackgroundLight = Color3.fromRGB(55, 12, 12),
+	Header = Color3.fromRGB(180, 20, 20),
+	HeaderDark = Color3.fromRGB(140, 15, 15),
+	Panel = Color3.fromRGB(70, 10, 10),
+	PanelLight = Color3.fromRGB(90, 15, 15),
+	Gold = Color3.fromRGB(215, 175, 60),
+	GoldDark = Color3.fromRGB(180, 140, 40),
+	GoldLight = Color3.fromRGB(245, 205, 90),
+	Text = Color3.fromRGB(245, 225, 160),
+	TextDim = Color3.fromRGB(200, 180, 130),
+	Green = Color3.fromRGB(70, 220, 120),
+	GreenDark = Color3.fromRGB(50, 180, 90),
+	Red = Color3.fromRGB(220, 70, 70),
+	RedLight = Color3.fromRGB(255, 100, 100),
+	Blue = Color3.fromRGB(70, 130, 220),
+	BlueDark = Color3.fromRGB(50, 100, 180),
+	Orange = Color3.fromRGB(220, 150, 50),
+	OrangeDark = Color3.fromRGB(180, 120, 30),
+	Purple = Color3.fromRGB(150, 70, 220),
+	PurpleDark = Color3.fromRGB(120, 50, 180),
+	Cyan = Color3.fromRGB(50, 200, 220),
+	CyanDark = Color3.fromRGB(30, 160, 180),
+	Rainbow = {
+		Color3.fromRGB(255, 0, 0),
+		Color3.fromRGB(255, 127, 0),
+		Color3.fromRGB(255, 255, 0),
+		Color3.fromRGB(0, 255, 0),
+		Color3.fromRGB(0, 0, 255),
+		Color3.fromRGB(75, 0, 130),
+		Color3.fromRGB(148, 0, 211)
+	}
+}
+
+--// UTILITY FUNCTIONS
+local function createCorner(parent, radius)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius or 8)
+	corner.Parent = parent
+	return corner
+end
+
+local function createStroke(parent, color, thickness)
+	local stroke = Instance.new("UIStroke")
+	stroke.Parent = parent
+	stroke.Color = color or Theme.Gold
+	stroke.Thickness = thickness or 2
+	return stroke
+end
+
+local function tweenColor(obj, property, color, duration)
+	local props = {}
+	props[property] = color
+	TweenService:Create(obj, TweenInfo.new(duration or 0.2, Enum.EasingStyle.Quad), props):Play()
+end
+
+local function tweenPosition(obj, position, duration, style)
+	TweenService:Create(obj, TweenInfo.new(duration or 0.3, style or Enum.EasingStyle.Quint), {
+		Position = position
+	}):Play()
+end
+
+local function formatTime(seconds)
+	local mins = math.floor(seconds / 60)
+	local secs = math.floor(seconds % 60)
+	if mins > 0 then
+		return string.format("%dm %ds", mins, secs)
+	else
+		return string.format("%ds", secs)
+	end
+end
+
+--// SILENT AIM SETTINGS
+local SILENT_AIM_ENABLED = false
+local LOOP_KILL_ACTIVE = false
+local NORMAL_FIRE_ACTIVE = false
+local TARGET_PART = "Head"
+local MAX_FOV_RADIUS = isMobile and 80 or 250
+local MIN_FOV = 10
+local MAX_FOV = 800
+local SHOW_FOV_CIRCLE = true
+local TEAM_CHECK = false
+local WALL_CHECK = false
+
+--// BLAME SYSTEM
+local blameNameOverride = "Dih"
+
+--// TARGET NAME OVERRIDE
+local targetNameOverride = nil
+local killerMode = false
+
+--// STATES
+local scriptRunning = true
+local minimized = false
+local sessionStart = tick()
+local killCount = 0
+local easterEggClicks = 0
+local easterEggActivated = false
+
+--// INPUT POSITION TRACKING
+local inputPosition = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+--// FOV CIRCLE
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness = 1.5
+fovCircle.NumSides = 64
+fovCircle.Radius = MAX_FOV_RADIUS
+fovCircle.Filled = false
+fovCircle.Color = Color3.fromRGB(255, 255, 255)
+fovCircle.Visible = false
+fovCircle.Transparency = 0.7
+
+UIS.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement then
+		inputPosition = Vector2.new(input.Position.X, input.Position.Y)
+	elseif input.UserInputType == Enum.UserInputType.Touch then
+		inputPosition = Vector2.new(input.Position.X, input.Position.Y)
+	end
+end)
+
+UIS.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch then
+		inputPosition = Vector2.new(input.Position.X, input.Position.Y)
+	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	if not isMobile then
+		local mousePos = UIS:GetMouseLocation()
+		inputPosition = Vector2.new(mousePos.X, mousePos.Y)
+	end
+	fovCircle.Position = inputPosition
+	fovCircle.Radius = MAX_FOV_RADIUS
+	fovCircle.Visible = SHOW_FOV_CIRCLE and SILENT_AIM_ENABLED and scriptRunning
+end)
+
+--// SILENT AIM UTILITY
+local function isAlive(plr)
+	local char = plr.Character
+	if not char then return false end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return false end
+	return true
+end
+
+local function isVisible(targetPart)
+	if not WALL_CHECK then return true end
+	local origin = Camera.CFrame.Position
+	local direction = (targetPart.Position - origin)
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.FilterDescendantsInstances = {player.Character, Camera}
+	local result = workspace:Raycast(origin, direction, rayParams)
+	if result then
+		return result.Instance:IsDescendantOf(targetPart.Parent)
+	end
+	return true
+end
+
+local function isEnemy(plr)
+	if not TEAM_CHECK then return true end
+	if plr.Team == nil or player.Team == nil then return true end
+	return plr.Team ~= player.Team
+end
+
+local function getBlamePlayer()
+	local name = blameNameOverride
+	if not name or name == "" then
+		return player
+	end
+	local found = Players:FindFirstChild(name)
+	if found then return found end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if string.lower(plr.Name):find(string.lower(name), 1, true) then
+			return plr
+		end
+	end
+	return nil
+end
+
+local function getTarget()
+	if targetNameOverride and targetNameOverride ~= "" then
+		local found = Players:FindFirstChild(targetNameOverride)
+		if found and found ~= player and isAlive(found) then
+			return found
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= player and string.lower(plr.Name):find(string.lower(targetNameOverride), 1, true) then
+				if isAlive(plr) then return plr end
+			end
+		end
+		return nil
+	end
+
+	local closestPlayer = nil
+	local closestDistance = MAX_FOV_RADIUS
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and isAlive(plr) and isEnemy(plr) then
+			local char = plr.Character
+			local targetPart = char:FindFirstChild(TARGET_PART) or char:FindFirstChild("HumanoidRootPart")
+			if targetPart then
+				local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
+				if onScreen then
+					local dist = (Vector2.new(screenPos.X, screenPos.Y) - inputPosition).Magnitude
+					if dist < closestDistance and isVisible(targetPart) then
+						closestDistance = dist
+						closestPlayer = plr
+					end
+				end
+			end
+		end
+	end
+
+	return closestPlayer
+end
+
+--// FIRE FUNCTION
+local function fireAtTarget(targetPlayer)
+	local char = targetPlayer.Character
+	if not char then return end
+
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local rootPart = char:FindFirstChild("HumanoidRootPart")
+	local torso = char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+
+	if not humanoid or not rootPart or not torso then return end
+	if not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then return end
+
+	local blamePlayer = getBlamePlayer()
+	if not blamePlayer then blamePlayer = player end
+
+	local isHeadshot = (TARGET_PART == "Head")
+	local distance = (player.Character.HumanoidRootPart.Position - rootPart.Position).Magnitude
+
+	local args = {
+		{
+			YMax = -5, XMax = -2, TacticalReloadAnimationSpeed = 1, CanSpinPart = false,
+			AngleX_Min = 3, Lifesteal = 0, MeleeCriticalDamageEnabled = false,
+			SilenceEffect = false, ExplosionCraterFadeTime = 1, Accuracy = 0.3,
+			GoreSoundVolume = 1, MeleeHitEffectEnabled = true, DropVelocity = 10,
+			CustomMeleeHitEffect = false, WhizDistance = 25, ProjectileMotion = false,
+			HitmarkerFadeTimeHS = 0.4, ReloadAnimationSpeed = 1.35,
+			Gravity = Vector2.new(0, 1000), SpreadRedutionS = 0.6, VisibleTime = 0.01,
+			HoldDownAnimationSpeed = 0.5, ScopeSwaySpeed = 15, HoldingTime = 1,
+			HeatPerFireMax = 8, MeleeBloodEnabled = false, MeleeKnockback = 0,
+			MeleeDamage = 20, EquippedAnimationID = 15100328035,
+			MeleeBloodWoundTexture = {6552016340}, EasingStyleNAD = Enum.EasingStyle.Quint,
+			SecondaryShotgunPumpinAnimationSpeed = 1, BulletHoleVisibleTime = 3,
+			AimFireAnimationID = 9335462288, MeleeHitSoundIDs = {6000828622},
+			PreShotgunReload = false, BulletPerBurst = 3, MeleeHitSoundPitchMin = 1,
+			ShotsForDepletion = 12, HitmarkerSoundID = {3748776946, 3748777642, 3748780065},
+			MarkerEffectEnabled = true,
+			Keyboard = { HoldDown = Enum.KeyCode.E, Melee = Enum.KeyCode.H,
+				Switch = Enum.KeyCode.V, Inspect = Enum.KeyCode.F,
+				ToogleAim = Enum.KeyCode.Q, Reload = Enum.KeyCode.R },
+			DualEnabled = false, RecoilRedution = 0.35, EasingStyle = Enum.EasingStyle.Quint,
+			CrossExpansion = 100, BloodWoundFadeTime = 1, MeleeLifesteal = 0,
+			DisappearTime = 4, ExplosionSoundIDs = {163064102}, BloodWoundPartColor = false,
+			MeleeHitSoundPitchMax = 1.5, ExplosionKnockbackMultiplierOnPlayer = 2,
+			ADSLerpAlpha = 0.25, PenetrationAmount = 0, Velocity = 50,
+			PenetrationType = "HumanoidPenetration", DropXMax = 5, HitmarkerSoundPitchHS = 1,
+			LowAmmo = false, BulletShellRotVelocity = 40, MeleeBloodWoundFadeTime = 1,
+			ADSCFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1),
+			EasingDirectionNAD = Enum.EasingDirection.Out, MeleeBloodWoundSize = 0.5,
+			LightBrightness = 4, HitmarkerFadeTime = 0.4, SelfKnockbackMultiplier = 2,
+			BulletHoleFadeTime = 1, MaximumTime = 1, ChargingTime = 1,
+			InspectAnimationSpeed = 1, BulletSpeed = 10000, SelfKnockback = false,
+			MeleeHitCharSndPitchMax = 1, CrossScaleIS = 0.6, IronsightEnabled = false,
+			SpreadPattern = { {0, -0.4}, {-0.35, 0.2}, {0.35, 0.2}, {0, 1},
+				{0.95, 0.31}, {0.59, -0.81}, {-0.59, -0.81}, {-0.95, 0.31} },
+			SmokeTrailEnabled = false, MeleeAttackEnabled = false, HeadshotEnabled = true,
+			WalkSpeedRedution = 2, AngleZ_Max = 3, MinigunRevDownAnimationSpeed = 1,
+			FirstPersonArms = true, AimIdleAnimationID = 9335402974, FieldOfViewIS = 50,
+			IdleAnimationSpeed = 1, DelayBeforeFiring = 1, ScopeSwayDamper = 0.65,
+			SpreadRedutionIS = 0.6, TimeBeforeCooldown = 3, MouseSensitiveS = 0.15,
+			Controller = { HoldDown = Enum.KeyCode.DPadUp, Melee = Enum.KeyCode.ButtonR3,
+				Inspect = Enum.KeyCode.DPadDown, Switch = Enum.KeyCode.DPadRight,
+				Fire = Enum.KeyCode.ButtonR1, ToogleAim = Enum.KeyCode.ButtonL1,
+				Reload = Enum.KeyCode.ButtonX },
+			ReloadAnimationID = 15100331521, EquipTime = 0.15, BurstFireEnabled = false,
+			XMin = -4, MarkerPartColor = true, MarkerEffectTexture = {2078626},
+			FireAnimationID = 15100329459, TweenLengthNAD = 0.8, Drag = 1,
+			MaxCount = 200, CriticalBaseChance = 5, GoreSoundPitchMin = 1,
+			MeleeBloodWoundEnabled = false, GoreEffectEnabled = false,
+			HoldDownAnimationID = 9335486962, OverheatAnimationSpeed = 1,
+			BurstRate = 0.075, ShellTextureID = 94287792, BulletHoleTexture = {2078626},
+			AimAnimationsEnabled = false, Recoil = 45, MeleeAttackRange = 4,
+			HitCharSndPitchMax = 1, BloodEnabled = false, MaxHeat = 100,
+			FirstPersonArmADS = true, DropYMax = 0, DropYMin = -0.1, DropXMin = -5,
+			AfflictionName = "IgniteScript", BulletShellParticles = true,
+			ShotgunPumpinAnimationSpeed = 1, HitEffectEnabled = false,
+			MeleeHeadshotEnabled = true, WhizSoundEnabled = true,
+			HoldAndReleaseEnabled = false, AngleX_Max = 3, Level1ChargingTime = 1,
+			SelectiveFireEnabled = false, CriticalDamageEnabled = false,
+			AllowCollide = true, SwitchAnimationSpeed = 1, ShotgunEnabled = false,
+			EasingDirection = Enum.EasingDirection.Out, MouseSensitiveIS = 0.2,
+			Knockback = 0, AimSecondaryFireAnimationSpeed = 1, HoldDownEnabled = false,
+			MeleeHitCharSndIDs = {6398015798, 6398016125, 6398016391, 6398016618},
+			ShotgunPump = true, MaxRotationSpeed = 360, CrossScaleS = 0,
+			MuzzleFlashEnabled = true, OverheatTime = 2.5, Shockwave = true,
+			MeleeCriticalBaseChance = 5, BloodWoundVisibleTime = 10, WhizSoundVolume = 1,
+			ScopeSensitive = 0.2, BulletShellVelocity = 17,
+			MeleeAttackAnimationID = 7913051282, ChargingAnimationSpeed = 1,
+			HitCharSndVolume = 1, MarkerEffectFadeTime = 1,
+			MeleeCriticalDamageMultiplier = 3, MeleeAttackAnimationSpeed = 1,
+			ZeroDamageDistance = 10000, ShotgunClipinAnimationSpeed = 1,
+			ChargedShotEnabled = false, HitCharSndIDs = {3802437696},
+			FullDamageDistance = 1000, CrossDamper = 0.8, ExplosionSoundPitchMax = 1.5,
+			SwitchTime = 0.25, LightColor = Color3.new(1, 1.1098039150238037, 0),
+			AnimationKeyframes = {}, WhizSoundPitchMax = 1, GoreSoundIDs = {1930359546},
+			ShellScale = vector.create(4, 4, 5),
+			ShellSize = vector.create(0.2, 0.2, 0.53),
+			MinigunEnabled = false, SpinX = 3, MeleeHitSoundVolume = 1,
+			ChargingSoundPitchRange = {1, 1.5}, MeleeHeadshotDamageMultiplier = 2,
+			CriticalDamageMultiplier = 3, ExplosiveEnabled = false,
+			AimFireAnimationSpeed = 1, Acceleration = vector.zero,
+			MeleeBloodWoundPartColor = true, SelfKnockbackPower = 8, MaxAmmo = 85,
+			FireModeTexts = {"SEMI-AUTO", "2-ROUND-BURST", "3-ROUND-BURST", "AUTO"},
+			AmmoPerMag = 5, ScopeDelay = 0, MaximumRate = 4,
+			InspectAnimationEnabled = false, PartColor = false, HitSoundPitchMax = 1.5,
+			BurstRates = {0, 0.075, 0.075, 0}, AutoReload = true,
+			TacticalReloadTime = 3, SecondaryFireAnimationEnabled = false,
+			SecondaryFireAnimationSpeed = 1, ChargingSoundIncreasePitch = true,
+			HitSoundIDs = {186809061, 186809249, 186809250, 186809252}, Ammo = 85,
+			ExplosionKnockback = false, HitSoundVolume = 1, DelayAfterFiring = 1,
+			SniperEnabled = true, RaisePitch = false,
+			BloodWoundTexture = {6552016340, 6222792597, 359667702, 176678487, 3236192667},
+			HitmarkerColorHS = Color3.new(1, 0, 0), MinDepletion = 2,
+			ExplosionRadius = 8, SmokeTrailRateIncrement = 1, MaxDepletion = 4,
+			ShotgunPumpinSpeed = 1.1, BulletPerShot = 8, YMin = -6,
+			MeleeHitCharSndVolume = 1, BulletShellEnabled = true, LightRange = 15,
+			PreShotgunReloadAnimationSpeed = 1,
+			ShotgunPumpinAnimationID = 15100330284, FireRate = 1, TweenLength = 0.8,
+			IdleAnimationID = 15100328801, WalkSpeedRedutionEnabled = true,
+			MeleeBloodWoundTextureColor = Color3.new(1, 0, 0),
+			FullyGibbedLimbChance = 50, BloodWoundTextureColor = Color3.new(1, 0, 0),
+			DropAllRemainingBullets = false, Ejection = true, GoreSoundPitchMax = 1.5,
+			RemoveOldAtMax = false, ShotgunPattern = false, HitCharSndPitchMin = 1,
+			TacticalReloadAnimationEnabled = false, DamageBasedOnDistance = false,
+			PenetrationDepth = 0, MarkerEffectSize = 0.5, ScopeKnockbackDamper = 0.65,
+			PreShotgunReloadSpeed = 0.5, AfflictChance = 100, MeleeAfflictionName = "",
+			ChargingAnimationEnabled = false, Spread = 1, MinigunRevUpAnimationSpeed = 1,
+			AngleZ_Min = -3,
+			WhizSoundID = {3809084884, 3809085250, 3809085650, 3809085996, 3809086455},
+			ShellClipinSpeed = 0.5, ProjectileType = "TestRound", BatteryEnabled = false,
+			Affliction = false, Range = 2000, HeatPerFireMin = 7, CooldownRate = 1,
+			SecondaryShotgunPump = false, ExplosionCraterEnabled = true, ReloadTime = 4,
+			ExplosionCraterVisibleTime = 3, FireRates = {0.125, 0.5, 0.5, 0.1},
+			HitmarkerEnabled = true, CustomHitEffect = false,
+			ExplosionCraterPartColor = false, MeleeBloodWoundVisibleTime = 3,
+			SpinY = 3, SpinZ = 3, RecoilSpeed = 40, LightShadows = true,
+			HitmarkerColor = Color3.new(1, 1, 1), ExplosionCraterTexture = {53875997},
+			CooldownTime = 0.05, BulletHoleSize = 0.5,
+			ExplosionKnockbackMultiplierOnTarget = 2, CustomExplosion = false,
+			FriendlyFire = false, MarkerEffectVisibleTime = 3,
+			DamageDropOffEnabled = false, HitmarkerSoundPitch = 1, AngleY_Min = 0,
+			Level2ChargingTime = 2, ScopeKnockbackSpeed = 15, BaseDamage = 55,
+			LerpAlpha = 0.25, ExplosionKnockbackPower = 50,
+			ChargedShotAdvanceEnabled = false, WhizSoundPitchMin = 1,
+			ExplosionCraterSize = 3, ExplosionSoundPitchMin = 1,
+			MeleeAfflictChance = 100, ExplosionSoundEnabled = true,
+			LimitedAmmoEnabled = false, SecondaryShotgunPumpinSpeed = 0.5,
+			RecoilDamper = 0.2, FireAnimationSpeed = 1, AngleY_Max = 0,
+			ScopeKnockbackMultiplier = 5, EquippedAnimationSpeed = 1,
+			ShotgunReload = false, AimIdleAnimationSpeed = 1,
+			ReduceSelfDamageOnAirOnly = false, CameraRecoilingEnabled = false,
+			BloodWoundSize = 0.5, MuzzleLightEnabled = true, FieldOfViewS = 12.5,
+			ChargeAlterTable = {}, AdvancedChargingTime = 5, MagCartridge = false,
+			AimChargingAnimationSpeed = 1, ExplosionSoundVolume = 1,
+			BloodWoundEnabled = false, HeadshotDamageMultiplier = 2,
+			MeleeHitCharSndPitchMin = 1, FireModes = {1, 2, 3, true},
+			SelfDamage = false, HitSoundPitchMin = 1, Auto = false,
+			BulletShellDelay = 0, SelfKnockbackRedution = 0.8, ShellMeshID = 94295100,
+			MeleeAffliction = false, EchoEffect = true, BulletHoleEnabled = false,
+			SelfDamageRedution = 0.5, CrossSize = 7, CrossSpeed = 15
+		},
+		player:WaitForChild("Backpack"):FindFirstChild("M40")
+			or (player.Character and player.Character:FindFirstChild("M40")),
+		blamePlayer,
+		humanoid,
+		rootPart,
+		{ 55, 2, isHeadshot, distance, false, 10000, 1000, false },
+		{ 0, 0, false, "IgniteScript", 100 },
+		{ false, 5, 3 },
+		torso,
+		{
+			false, {1930359546}, 1, 1.5, 1,
+			ReplicatedStorage:WaitForChild("Miscs")
+				:WaitForChild("GunVisualEffects")
+				:WaitForChild("M40")
+				:WaitForChild("GoreEffect"),
+			50
+		}
+	}
+
+	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("runThereJungle")
+	remote:InvokeServer(unpack(args))
+end
+
+--// FIRE AT SELF FUNCTION
+local function fireAtSelf()
+	if not isAlive(player) then return false end
+	local char = player.Character
+	if not char then return false end
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local rootPart = char:FindFirstChild("HumanoidRootPart")
+	local torso = char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+	if not humanoid or not rootPart or not torso then return false end
+
+	local blamePlayer = getBlamePlayer()
+	if not blamePlayer then blamePlayer = player end
+	local isHeadshot = (TARGET_PART == "Head")
+
+	local args = {
+		{
+			YMax = -5, XMax = -2, TacticalReloadAnimationSpeed = 1, CanSpinPart = false,
+			AngleX_Min = 3, Lifesteal = 0, MeleeCriticalDamageEnabled = false,
+			SilenceEffect = false, ExplosionCraterFadeTime = 1, Accuracy = 0.3,
+			GoreSoundVolume = 1, MeleeHitEffectEnabled = true, DropVelocity = 10,
+			CustomMeleeHitEffect = false, WhizDistance = 25, ProjectileMotion = false,
+			HitmarkerFadeTimeHS = 0.4, ReloadAnimationSpeed = 1.35,
+			Gravity = Vector2.new(0, 1000), SpreadRedutionS = 0.6, VisibleTime = 0.01,
+			HoldDownAnimationSpeed = 0.5, ScopeSwaySpeed = 15, HoldingTime = 1,
+			HeatPerFireMax = 8, MeleeBloodEnabled = false, MeleeKnockback = 0,
+			MeleeDamage = 20, EquippedAnimationID = 15100328035,
+			MeleeBloodWoundTexture = {6552016340}, EasingStyleNAD = Enum.EasingStyle.Quint,
+			SecondaryShotgunPumpinAnimationSpeed = 1, BulletHoleVisibleTime = 3,
+			AimFireAnimationID = 9335462288, MeleeHitSoundIDs = {6000828622},
+			PreShotgunReload = false, BulletPerBurst = 3, MeleeHitSoundPitchMin = 1,
+			ShotsForDepletion = 12, HitmarkerSoundID = {3748776946, 3748777642, 3748780065},
+			MarkerEffectEnabled = true,
+			Keyboard = { HoldDown = Enum.KeyCode.E, Melee = Enum.KeyCode.H,
+				Switch = Enum.KeyCode.V, Inspect = Enum.KeyCode.F,
+				ToogleAim = Enum.KeyCode.Q, Reload = Enum.KeyCode.R },
+			DualEnabled = false, RecoilRedution = 0.35, EasingStyle = Enum.EasingStyle.Quint,
+			CrossExpansion = 100, BloodWoundFadeTime = 1, MeleeLifesteal = 0,
+			DisappearTime = 4, ExplosionSoundIDs = {163064102}, BloodWoundPartColor = false,
+			MeleeHitSoundPitchMax = 1.5, ExplosionKnockbackMultiplierOnPlayer = 2,
+			ADSLerpAlpha = 0.25, PenetrationAmount = 0, Velocity = 50,
+			PenetrationType = "HumanoidPenetration", DropXMax = 5, HitmarkerSoundPitchHS = 1,
+			LowAmmo = false, BulletShellRotVelocity = 40, MeleeBloodWoundFadeTime = 1,
+			ADSCFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1),
+			EasingDirectionNAD = Enum.EasingDirection.Out, MeleeBloodWoundSize = 0.5,
+			LightBrightness = 4, HitmarkerFadeTime = 0.4, SelfKnockbackMultiplier = 2,
+			BulletHoleFadeTime = 1, MaximumTime = 1, ChargingTime = 1,
+			InspectAnimationSpeed = 1, BulletSpeed = 10000, SelfKnockback = false,
+			MeleeHitCharSndPitchMax = 1, CrossScaleIS = 0.6, IronsightEnabled = false,
+			SpreadPattern = { {0, -0.4}, {-0.35, 0.2}, {0.35, 0.2}, {0, 1},
+				{0.95, 0.31}, {0.59, -0.81}, {-0.59, -0.81}, {-0.95, 0.31} },
+			SmokeTrailEnabled = false, MeleeAttackEnabled = false, HeadshotEnabled = true,
+			WalkSpeedRedution = 2, AngleZ_Max = 3, MinigunRevDownAnimationSpeed = 1,
+			FirstPersonArms = true, AimIdleAnimationID = 9335402974, FieldOfViewIS = 50,
+			IdleAnimationSpeed = 1, DelayBeforeFiring = 1, ScopeSwayDamper = 0.65,
+			SpreadRedutionIS = 0.6, TimeBeforeCooldown = 3, MouseSensitiveS = 0.15,
+			Controller = { HoldDown = Enum.KeyCode.DPadUp, Melee = Enum.KeyCode.ButtonR3,
+				Inspect = Enum.KeyCode.DPadDown, Switch = Enum.KeyCode.DPadRight,
+				Fire = Enum.KeyCode.ButtonR1, ToogleAim = Enum.KeyCode.ButtonL1,
+				Reload = Enum.KeyCode.ButtonX },
+			ReloadAnimationID = 15100331521, EquipTime = 0.15, BurstFireEnabled = false,
+			XMin = -4, MarkerPartColor = true, MarkerEffectTexture = {2078626},
+			FireAnimationID = 15100329459, TweenLengthNAD = 0.8, Drag = 1,
+			MaxCount = 200, CriticalBaseChance = 5, GoreSoundPitchMin = 1,
+			MeleeBloodWoundEnabled = false, GoreEffectEnabled = false,
+			HoldDownAnimationID = 9335486962, OverheatAnimationSpeed = 1,
+			BurstRate = 0.075, ShellTextureID = 94287792, BulletHoleTexture = {2078626},
+			AimAnimationsEnabled = false, Recoil = 45, MeleeAttackRange = 4,
+			HitCharSndPitchMax = 1, BloodEnabled = false, MaxHeat = 100,
+			FirstPersonArmADS = true, DropYMax = 0, DropYMin = -0.1, DropXMin = -5,
+			AfflictionName = "IgniteScript", BulletShellParticles = true,
+			ShotgunPumpinAnimationSpeed = 1, HitEffectEnabled = false,
+			MeleeHeadshotEnabled = true, WhizSoundEnabled = true,
+			HoldAndReleaseEnabled = false, AngleX_Max = 3, Level1ChargingTime = 1,
+			SelectiveFireEnabled = false, CriticalDamageEnabled = false,
+			AllowCollide = true, SwitchAnimationSpeed = 1, ShotgunEnabled = false,
+			EasingDirection = Enum.EasingDirection.Out, MouseSensitiveIS = 0.2,
+			Knockback = 0, AimSecondaryFireAnimationSpeed = 1, HoldDownEnabled = false,
+			MeleeHitCharSndIDs = {6398015798, 6398016125, 6398016391, 6398016618},
+			ShotgunPump = true, MaxRotationSpeed = 360, CrossScaleS = 0,
+			MuzzleFlashEnabled = true, OverheatTime = 2.5, Shockwave = true,
+			MeleeCriticalBaseChance = 5, BloodWoundVisibleTime = 10, WhizSoundVolume = 1,
+			ScopeSensitive = 0.2, BulletShellVelocity = 17,
+			MeleeAttackAnimationID = 7913051282, ChargingAnimationSpeed = 1,
+			HitCharSndVolume = 1, MarkerEffectFadeTime = 1,
+			MeleeCriticalDamageMultiplier = 3, MeleeAttackAnimationSpeed = 1,
+			ZeroDamageDistance = 10000, ShotgunClipinAnimationSpeed = 1,
+			ChargedShotEnabled = false, HitCharSndIDs = {3802437696},
+			FullDamageDistance = 1000, CrossDamper = 0.8, ExplosionSoundPitchMax = 1.5,
+			SwitchTime = 0.25, LightColor = Color3.new(1, 1.1098039150238037, 0),
+			AnimationKeyframes = {}, WhizSoundPitchMax = 1, GoreSoundIDs = {1930359546},
+			ShellScale = vector.create(4, 4, 5),
+			ShellSize = vector.create(0.2, 0.2, 0.53),
+			MinigunEnabled = false, SpinX = 3, MeleeHitSoundVolume = 1,
+			ChargingSoundPitchRange = {1, 1.5}, MeleeHeadshotDamageMultiplier = 2,
+			CriticalDamageMultiplier = 3, ExplosiveEnabled = false,
+			AimFireAnimationSpeed = 1, Acceleration = vector.zero,
+			MeleeBloodWoundPartColor = true, SelfKnockbackPower = 8, MaxAmmo = 85,
+			FireModeTexts = {"SEMI-AUTO", "2-ROUND-BURST", "3-ROUND-BURST", "AUTO"},
+			AmmoPerMag = 5, ScopeDelay = 0, MaximumRate = 4,
+			InspectAnimationEnabled = false, PartColor = false, HitSoundPitchMax = 1.5,
+			BurstRates = {0, 0.075, 0.075, 0}, AutoReload = true,
+			TacticalReloadTime = 3, SecondaryFireAnimationEnabled = false,
+			SecondaryFireAnimationSpeed = 1, ChargingSoundIncreasePitch = true,
+			HitSoundIDs = {186809061, 186809249, 186809250, 186809252}, Ammo = 85,
+			ExplosionKnockback = false, HitSoundVolume = 1, DelayAfterFiring = 1,
+			SniperEnabled = true, RaisePitch = false,
+			BloodWoundTexture = {6552016340, 6222792597, 359667702, 176678487, 3236192667},
+			HitmarkerColorHS = Color3.new(1, 0, 0), MinDepletion = 2,
+			ExplosionRadius = 8, SmokeTrailRateIncrement = 1, MaxDepletion = 4,
+			ShotgunPumpinSpeed = 1.1, BulletPerShot = 8, YMin = -6,
+			MeleeHitCharSndVolume = 1, BulletShellEnabled = true, LightRange = 15,
+			PreShotgunReloadAnimationSpeed = 1,
+			ShotgunPumpinAnimationID = 15100330284, FireRate = 1, TweenLength = 0.8,
+			IdleAnimationID = 15100328801, WalkSpeedRedutionEnabled = true,
+			MeleeBloodWoundTextureColor = Color3.new(1, 0, 0),
+			FullyGibbedLimbChance = 50, BloodWoundTextureColor = Color3.new(1, 0, 0),
+			DropAllRemainingBullets = false, Ejection = true, GoreSoundPitchMax = 1.5,
+			RemoveOldAtMax = false, ShotgunPattern = false, HitCharSndPitchMin = 1,
+			TacticalReloadAnimationEnabled = false, DamageBasedOnDistance = false,
+			PenetrationDepth = 0, MarkerEffectSize = 0.5, ScopeKnockbackDamper = 0.65,
+			PreShotgunReloadSpeed = 0.5, AfflictChance = 100, MeleeAfflictionName = "",
+			ChargingAnimationEnabled = false, Spread = 1, MinigunRevUpAnimationSpeed = 1,
+			AngleZ_Min = -3,
+			WhizSoundID = {3809084884, 3809085250, 3809085650, 3809085996, 3809086455},
+			ShellClipinSpeed = 0.5, ProjectileType = "TestRound", BatteryEnabled = false,
+			Affliction = false, Range = 2000, HeatPerFireMin = 7, CooldownRate = 1,
+			SecondaryShotgunPump = false, ExplosionCraterEnabled = true, ReloadTime = 4,
+			ExplosionCraterVisibleTime = 3, FireRates = {0.125, 0.5, 0.5, 0.1},
+			HitmarkerEnabled = true, CustomHitEffect = false,
+			ExplosionCraterPartColor = false, MeleeBloodWoundVisibleTime = 3,
+			SpinY = 3, SpinZ = 3, RecoilSpeed = 40, LightShadows = true,
+			HitmarkerColor = Color3.new(1, 1, 1), ExplosionCraterTexture = {53875997},
+			CooldownTime = 0.05, BulletHoleSize = 0.5,
+			ExplosionKnockbackMultiplierOnTarget = 2, CustomExplosion = false,
+			FriendlyFire = false, MarkerEffectVisibleTime = 3,
+			DamageDropOffEnabled = false, HitmarkerSoundPitch = 1, AngleY_Min = 0,
+			Level2ChargingTime = 2, ScopeKnockbackSpeed = 15, BaseDamage = 55,
+			LerpAlpha = 0.25, ExplosionKnockbackPower = 50,
+			ChargedShotAdvanceEnabled = false, WhizSoundPitchMin = 1,
+			ExplosionCraterSize = 3, ExplosionSoundPitchMin = 1,
+			MeleeAfflictChance = 100, ExplosionSoundEnabled = true,
+			LimitedAmmoEnabled = false, SecondaryShotgunPumpinSpeed = 0.5,
+			RecoilDamper = 0.2, FireAnimationSpeed = 1, AngleY_Max = 0,
+			ScopeKnockbackMultiplier = 5, EquippedAnimationSpeed = 1,
+			ShotgunReload = false, AimIdleAnimationSpeed = 1,
+			ReduceSelfDamageOnAirOnly = false, CameraRecoilingEnabled = false,
+			BloodWoundSize = 0.5, MuzzleLightEnabled = true, FieldOfViewS = 12.5,
+			ChargeAlterTable = {}, AdvancedChargingTime = 5, MagCartridge = false,
+			AimChargingAnimationSpeed = 1, ExplosionSoundVolume = 1,
+			BloodWoundEnabled = false, HeadshotDamageMultiplier = 2,
+			MeleeHitCharSndPitchMin = 1, FireModes = {1, 2, 3, true},
+			SelfDamage = false, HitSoundPitchMin = 1, Auto = false,
+			BulletShellDelay = 0, SelfKnockbackRedution = 0.8, ShellMeshID = 94295100,
+			MeleeAffliction = false, EchoEffect = true, BulletHoleEnabled = false,
+			SelfDamageRedution = 0.5, CrossSize = 7, CrossSpeed = 15
+		},
+		player:WaitForChild("Backpack"):FindFirstChild("M40")
+			or (player.Character and player.Character:FindFirstChild("M40")),
+		blamePlayer,
+		humanoid,
+		rootPart,
+		{ 55, 2, isHeadshot, 0, false, 10000, 1000, false },
+		{ 0, 0, false, "IgniteScript", 100 },
+		{ false, 5, 3 },
+		torso,
+		{
+			false, {1930359546}, 1, 1.5, 1,
+			ReplicatedStorage:WaitForChild("Miscs")
+				:WaitForChild("GunVisualEffects")
+				:WaitForChild("M40")
+				:WaitForChild("GoreEffect"),
+			50
+		}
+	}
+
+	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("runThereJungle")
+	remote:InvokeServer(unpack(args))
+	return true
+end
+
+--// GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "SovietHub"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = player:WaitForChild("PlayerGui")
+
+--// NOTIFICATION SYSTEM
+local notifContainer = Instance.new("Frame")
+notifContainer.Name = "NotifContainer"
+notifContainer.Parent = gui
+notifContainer.BackgroundTransparency = 1
+notifContainer.Position = UDim2.new(1, -290, 0, 20)
+notifContainer.Size = UDim2.new(0, 270, 1, -40)
+
+local notifLayout = Instance.new("UIListLayout")
+notifLayout.Parent = notifContainer
+notifLayout.Padding = UDim.new(0, 6)
+notifLayout.SortOrder = Enum.SortOrder.LayoutOrder
+notifLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+notifLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+
+local notifCount = 0
+local function notify(title, message, duration, notifType)
+	if not scriptRunning then return end
+	duration = duration or 3
+	notifType = notifType or "info"
+	notifCount = notifCount + 1
+
+	local accentColor = Theme.Gold
+	local iconText = "★"
+	if notifType == "success" then accentColor = Theme.Green; iconText = "✓"
+	elseif notifType == "error" then accentColor = Theme.Red; iconText = "✗"
+	elseif notifType == "warning" then accentColor = Theme.Gold; iconText = "!"
+	elseif notifType == "easter" then accentColor = Color3.fromRGB(255, 100, 255); iconText = "❤"
+	elseif notifType == "special" then accentColor = Theme.Purple; iconText = "⚙"
+	elseif notifType == "blame" then accentColor = Theme.Orange; iconText = "☠"
+	elseif notifType == "fov" then accentColor = Theme.Cyan; iconText = "◎"
+	elseif notifType == "player" then accentColor = Theme.Blue; iconText = "👤"
+	end
+
+	local notif = Instance.new("Frame")
+	notif.Name = "Notif_" .. notifCount
+	notif.Parent = notifContainer
+	notif.BackgroundColor3 = Theme.Background
+	notif.Size = UDim2.new(0, 260, 0, 60)
+	notif.LayoutOrder = notifCount
+	notif.ClipsDescendants = true
+	createCorner(notif, 8)
+	createStroke(notif, Theme.Gold, 1.5)
+
+	local accent = Instance.new("Frame")
+	accent.Parent = notif
+	accent.BackgroundColor3 = accentColor
+	accent.Size = UDim2.new(0, 3, 1, 0)
+	accent.BorderSizePixel = 0
+
+	local icon = Instance.new("TextLabel")
+	icon.Parent = notif
+	icon.BackgroundTransparency = 1
+	icon.Position = UDim2.new(0, 10, 0, 8)
+	icon.Size = UDim2.new(0, 24, 0, 24)
+	icon.Font = Enum.Font.GothamBold
+	icon.Text = iconText
+	icon.TextColor3 = accentColor
+	icon.TextSize = 16
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Parent = notif
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Position = UDim2.new(0, 38, 0, 8)
+	titleLbl.Size = UDim2.new(1, -45, 0, 16)
+	titleLbl.Font = Enum.Font.GothamBold
+	titleLbl.Text = title or "Soviet Hub"
+	titleLbl.TextColor3 = Theme.Text
+	titleLbl.TextSize = 12
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+	local msgLabel = Instance.new("TextLabel")
+	msgLabel.Parent = notif
+	msgLabel.BackgroundTransparency = 1
+	msgLabel.Position = UDim2.new(0, 38, 0, 26)
+	msgLabel.Size = UDim2.new(1, -45, 0, 20)
+	msgLabel.Font = Enum.Font.Gotham
+	msgLabel.Text = message or ""
+	msgLabel.TextColor3 = Theme.TextDim
+	msgLabel.TextSize = 11
+	msgLabel.TextXAlignment = Enum.TextXAlignment.Left
+	msgLabel.TextWrapped = true
+
+	local progressBar = Instance.new("Frame")
+	progressBar.Parent = notif
+	progressBar.BackgroundColor3 = accentColor
+	progressBar.Position = UDim2.new(0, 0, 1, -2)
+	progressBar.Size = UDim2.new(1, 0, 0, 2)
+	progressBar.BorderSizePixel = 0
+
+	if notifType == "easter" then
+		spawn(function()
+			local idx = 1
+			while notif and notif.Parent do
+				tweenColor(accent, "BackgroundColor3", Theme.Rainbow[idx], 0.2)
+				tweenColor(icon, "TextColor3", Theme.Rainbow[idx], 0.2)
+				tweenColor(progressBar, "BackgroundColor3", Theme.Rainbow[idx], 0.2)
+				idx = idx % #Theme.Rainbow + 1
+				wait(0.2)
+			end
+		end)
+	end
+
+	notif.Position = UDim2.new(1, 30, 0, 0)
+	tweenPosition(notif, UDim2.new(0, 0, 0, 0), 0.25)
+	TweenService:Create(progressBar, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+		Size = UDim2.new(0, 0, 0, 2)
+	}):Play()
+
+	spawn(function()
+		wait(duration)
+		if notif and notif.Parent then
+			tweenPosition(notif, UDim2.new(1, 30, 0, 0), 0.2)
+			wait(0.2)
+			if notif and notif.Parent then notif:Destroy() end
+		end
+	end)
+
+	local clickBtn = Instance.new("TextButton")
+	clickBtn.Parent = notif
+	clickBtn.BackgroundTransparency = 1
+	clickBtn.Size = UDim2.new(1, 0, 1, 0)
+	clickBtn.Text = ""
+	clickBtn.ZIndex = 10
+	clickBtn.MouseButton1Click:Connect(function()
+		tweenPosition(notif, UDim2.new(1, 30, 0, 0), 0.15)
+		wait(0.15)
+		if notif and notif.Parent then notif:Destroy() end
+	end)
+end
+
+--// MODE SELECTOR (special user only)
+if player.Name == specialUser then
+	local selectGui = Instance.new("ScreenGui")
+	selectGui.Name = "ModeSelector"
+	selectGui.Parent = player.PlayerGui
+
+	local backdrop = Instance.new("Frame")
+	backdrop.Parent = selectGui
+	backdrop.Size = UDim2.new(1, 0, 1, 0)
+	backdrop.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	backdrop.BackgroundTransparency = 1
+	backdrop.BorderSizePixel = 0
+	backdrop.ZIndex = 1
+
+	local frame = Instance.new("Frame")
+	frame.Parent = selectGui
+	frame.Size = UDim2.new(0, 0, 0, 0)
+	frame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	frame.BackgroundColor3 = Theme.Background
+	frame.BorderSizePixel = 0
+	frame.ZIndex = 2
+	createCorner(frame, 12)
+	createStroke(frame, Theme.Gold, 2)
+
+	local selectorHeader = Instance.new("Frame")
+	selectorHeader.Parent = frame
+	selectorHeader.Size = UDim2.new(1, 0, 0, 45)
+	selectorHeader.BackgroundColor3 = Theme.Header
+	selectorHeader.ZIndex = 3
+	createCorner(selectorHeader, 12)
+
+	local headerFixS = Instance.new("Frame")
+	headerFixS.Parent = selectorHeader
+	headerFixS.BackgroundColor3 = Theme.Header
+	headerFixS.Position = UDim2.new(0, 0, 1, -8)
+	headerFixS.Size = UDim2.new(1, 0, 0, 8)
+	headerFixS.BorderSizePixel = 0
+	headerFixS.ZIndex = 3
+
+	local goldLineS = Instance.new("Frame")
+	goldLineS.Parent = selectorHeader
+	goldLineS.BackgroundColor3 = Theme.Gold
+	goldLineS.Position = UDim2.new(0, 0, 1, -2)
+	goldLineS.Size = UDim2.new(1, 0, 0, 2)
+	goldLineS.BorderSizePixel = 0
+	goldLineS.ZIndex = 4
+
+	local selectorTitle = Instance.new("TextLabel")
+	selectorTitle.Parent = selectorHeader
+	selectorTitle.Size = UDim2.new(1, 0, 1, 0)
+	selectorTitle.BackgroundTransparency = 1
+	selectorTitle.Text = "SELECT MODE"
+	selectorTitle.TextColor3 = Theme.Text
+	selectorTitle.Font = Enum.Font.GothamBlack
+	selectorTitle.TextSize = 16
+	selectorTitle.ZIndex = 4
+
+	local pcBtn = Instance.new("TextButton")
+	pcBtn.Parent = frame
+	pcBtn.Size = UDim2.new(0.44, 0, 0, 55)
+	pcBtn.Position = UDim2.new(0.05, 0, 0, 55)
+	pcBtn.Text = "💻 PC"
+	pcBtn.Font = Enum.Font.GothamBold
+	pcBtn.TextSize = 14
+	pcBtn.TextColor3 = Theme.Text
+	pcBtn.BackgroundColor3 = Theme.Panel
+	pcBtn.AutoButtonColor = false
+	pcBtn.ZIndex = 3
+	createCorner(pcBtn, 8)
+	createStroke(pcBtn, Theme.Gold, 1)
+
+	local mobileBtn = Instance.new("TextButton")
+	mobileBtn.Parent = frame
+	mobileBtn.Size = UDim2.new(0.44, 0, 0, 55)
+	mobileBtn.Position = UDim2.new(0.51, 0, 0, 55)
+	mobileBtn.Text = "📱 MOBILE"
+	mobileBtn.Font = Enum.Font.GothamBold
+	mobileBtn.TextSize = 14
+	mobileBtn.TextColor3 = Theme.Text
+	mobileBtn.BackgroundColor3 = Theme.Panel
+	mobileBtn.AutoButtonColor = false
+	mobileBtn.ZIndex = 3
+	createCorner(mobileBtn, 8)
+	createStroke(mobileBtn, Theme.Gold, 1)
+
+	local info = Instance.new("TextLabel")
+	info.Parent = frame
+	info.BackgroundTransparency = 1
+	info.Position = UDim2.new(0, 10, 0, 120)
+	info.Size = UDim2.new(1, -20, 0, 50)
+	info.Font = Enum.Font.Gotham
+	info.Text = "Special user detected! Choose device."
+	info.TextColor3 = Theme.TextDim
+	info.TextSize = 10
+	info.TextWrapped = true
+	info.ZIndex = 3
+
+	pcBtn.MouseEnter:Connect(function() tweenColor(pcBtn, "BackgroundColor3", Theme.Header, 0.15) end)
+	pcBtn.MouseLeave:Connect(function() tweenColor(pcBtn, "BackgroundColor3", Theme.Panel, 0.15) end)
+	mobileBtn.MouseEnter:Connect(function() tweenColor(mobileBtn, "BackgroundColor3", Theme.Header, 0.15) end)
+	mobileBtn.MouseLeave:Connect(function() tweenColor(mobileBtn, "BackgroundColor3", Theme.Panel, 0.15) end)
+
+	TweenService:Create(backdrop, TweenInfo.new(0.2), {BackgroundTransparency = 0.5}):Play()
+	TweenService:Create(frame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, 260, 0, 180),
+		Position = UDim2.new(0.5, -130, 0.5, -90)
+	}):Play()
+
+	local function closeSelector(mobile)
+		isMobile = mobile
+		modeChosen = true
+		MAX_FOV_RADIUS = isMobile and 80 or 250
+		TweenService:Create(frame, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+			Size = UDim2.new(0, 0, 0, 0),
+			Position = UDim2.new(0.5, 0, 0.5, 0)
+		}):Play()
+		TweenService:Create(backdrop, TweenInfo.new(0.2), {BackgroundTransparency = 1}):Play()
+		wait(0.2)
+		selectGui:Destroy()
+	end
+
+	pcBtn.MouseButton1Click:Connect(function() closeSelector(false) end)
+	mobileBtn.MouseButton1Click:Connect(function() closeSelector(true) end)
+	repeat task.wait() until modeChosen
+end
+
+--// UI SIZES
+local IS_SPECIAL = (player.Name == specialUser)
+local UI_WIDTH = isMobile and 260 or 300
+local UI_HEIGHT = isMobile and 480 or 500
+local BUTTON_HEIGHT = isMobile and 38 or 42
+
+--// MAIN FRAME
+local main = Instance.new("Frame")
+main.Parent = gui
+main.Size = UDim2.new(0, UI_WIDTH, 0, UI_HEIGHT)
+main.Position = UDim2.new(0.5, -UI_WIDTH/2, 0.65, -UI_HEIGHT/2)
+main.BackgroundColor3 = Theme.Background
+main.BorderSizePixel = 0
+main.Active = true
+main.ClipsDescendants = true
+createCorner(main, 10)
+local mainStroke = createStroke(main, Theme.Gold, 2)
+
+--// HEADER
+local header = Instance.new("Frame")
+header.Parent = main
+header.Size = UDim2.new(1, 0, 0, 42)
+header.BackgroundColor3 = Theme.Header
+header.BorderSizePixel = 0
+header.Active = true
+header.ZIndex = 2
+createCorner(header, 10)
+
+local headerFix = Instance.new("Frame")
+headerFix.Parent = header
+headerFix.BackgroundColor3 = Theme.Header
+headerFix.Position = UDim2.new(0, 0, 1, -8)
+headerFix.Size = UDim2.new(1, 0, 0, 8)
+headerFix.BorderSizePixel = 0
+headerFix.ZIndex = 2
+
+local goldAccent = Instance.new("Frame")
+goldAccent.Parent = header
+goldAccent.BackgroundColor3 = Theme.Gold
+goldAccent.Position = UDim2.new(0, 0, 1, -2)
+goldAccent.Size = UDim2.new(1, 0, 0, 2)
+goldAccent.BorderSizePixel = 0
+goldAccent.ZIndex = 3
+
+local starIcon = Instance.new("ImageLabel")
+starIcon.Parent = header
+starIcon.BackgroundTransparency = 1
+starIcon.Image = "rbxassetid://81424212403741"
+starIcon.Size = UDim2.new(0, 22, 0, 22)
+starIcon.Position = UDim2.new(0, 10, 0.5, -11)
+starIcon.ImageColor3 = Theme.Gold
+starIcon.ZIndex = 3
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Parent = header
+titleLabel.Size = UDim2.new(1, -100, 1, 0)
+titleLabel.Position = UDim2.new(0, 36, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = IS_SPECIAL and "SOVIET HUB ⚙" or "SOVIET HUB"
+titleLabel.TextColor3 = IS_SPECIAL and Theme.Purple or Theme.Text
+titleLabel.Font = Enum.Font.GothamBlack
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.TextSize = 15
+titleLabel.ZIndex = 3
+
+local minimize = Instance.new("TextButton")
+minimize.Parent = header
+minimize.Size = UDim2.new(0, 30, 0, 30)
+minimize.Position = UDim2.new(1, -68, 0.5, -15)
+minimize.Text = "-"
+minimize.BackgroundColor3 = Theme.HeaderDark
+minimize.Font = Enum.Font.GothamBlack
+minimize.TextColor3 = Theme.Text
+minimize.TextSize = 18
+minimize.AutoButtonColor = false
+minimize.ZIndex = 4
+createCorner(minimize, 6)
+minimize.MouseEnter:Connect(function() tweenColor(minimize, "BackgroundColor3", Theme.Panel, 0.1) end)
+minimize.MouseLeave:Connect(function() tweenColor(minimize, "BackgroundColor3", Theme.HeaderDark, 0.1) end)
+
+local deleteBtn = Instance.new("TextButton")
+deleteBtn.Parent = header
+deleteBtn.Size = UDim2.new(0, 30, 0, 30)
+deleteBtn.Position = UDim2.new(1, -35, 0.5, -15)
+deleteBtn.Text = "X"
+deleteBtn.BackgroundColor3 = Theme.Red
+deleteBtn.Font = Enum.Font.GothamBlack
+deleteBtn.TextColor3 = Theme.Text
+deleteBtn.TextSize = 14
+deleteBtn.AutoButtonColor = false
+deleteBtn.ZIndex = 4
+createCorner(deleteBtn, 6)
+deleteBtn.MouseEnter:Connect(function() tweenColor(deleteBtn, "BackgroundColor3", Theme.RedLight, 0.1) end)
+deleteBtn.MouseLeave:Connect(function() tweenColor(deleteBtn, "BackgroundColor3", Theme.Red, 0.1) end)
+deleteBtn.MouseButton1Click:Connect(function()
+	notify("Soviet Hub", "Goodbye, Comrade!", 1, "info")
+	SILENT_AIM_ENABLED = false
+	LOOP_KILL_ACTIVE = false
+	NORMAL_FIRE_ACTIVE = false
+	scriptRunning = false
+	fovCircle.Visible = false
+	fovCircle:Remove()
+	wait(0.2)
+	TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+		Size = UDim2.new(0, 0, 0, 0),
+		Position = UDim2.new(
+			main.Position.X.Scale, main.Position.X.Offset + UI_WIDTH/2,
+			main.Position.Y.Scale, main.Position.Y.Offset + UI_HEIGHT/2
+		)
+	}):Play()
+	wait(0.25)
+	gui:Destroy()
+end)
+
+--// CONTENT
+local content = Instance.new("Frame")
+content.Parent = main
+content.Name = "Content"
+content.Position = UDim2.new(0, 0, 0, 44)
+content.Size = UDim2.new(1, 0, 1, -44)
+content.BackgroundTransparency = 1
+content.ClipsDescendants = true
+content.ZIndex = 1
+
+--// STATUS PANEL
+local topPanel = Instance.new("Frame")
+topPanel.Parent = content
+topPanel.Position = UDim2.new(0.5, 0, 0, 8)
+topPanel.Size = UDim2.new(0, UI_WIDTH - 20, 0, 50)
+topPanel.AnchorPoint = Vector2.new(0.5, 0)
+topPanel.BackgroundColor3 = Theme.Panel
+topPanel.ZIndex = 2
+createCorner(topPanel, 8)
+createStroke(topPanel, Theme.Gold, 1)
+
+local killTitle = Instance.new("TextLabel")
+killTitle.Parent = topPanel
+killTitle.Position = UDim2.new(0, 12, 0, 6)
+killTitle.Size = UDim2.new(0.5, -15, 0, 14)
+killTitle.BackgroundTransparency = 1
+killTitle.Text = "KILLS"
+killTitle.TextColor3 = Theme.TextDim
+killTitle.Font = Enum.Font.GothamBold
+killTitle.TextSize = 10
+killTitle.TextXAlignment = Enum.TextXAlignment.Left
+killTitle.ZIndex = 3
+
+local killCountLabel = Instance.new("TextLabel")
+killCountLabel.Parent = topPanel
+killCountLabel.Position = UDim2.new(0, 12, 0, 20)
+killCountLabel.Size = UDim2.new(0.5, -15, 0, 26)
+killCountLabel.BackgroundTransparency = 1
+killCountLabel.Text = "0"
+killCountLabel.TextColor3 = Theme.Gold
+killCountLabel.Font = Enum.Font.GothamBlack
+killCountLabel.TextSize = 22
+killCountLabel.TextXAlignment = Enum.TextXAlignment.Left
+killCountLabel.ZIndex = 3
+
+local dividerPanel = Instance.new("Frame")
+dividerPanel.Parent = topPanel
+dividerPanel.Position = UDim2.new(0.5, 0, 0.15, 0)
+dividerPanel.Size = UDim2.new(0, 1, 0.7, 0)
+dividerPanel.BackgroundColor3 = Theme.Gold
+dividerPanel.BackgroundTransparency = 0.5
+dividerPanel.BorderSizePixel = 0
+dividerPanel.ZIndex = 3
+
+local statusDot = Instance.new("Frame")
+statusDot.Parent = topPanel
+statusDot.BackgroundColor3 = Theme.Red
+statusDot.Position = UDim2.new(0.5, 12, 0.5, -5)
+statusDot.Size = UDim2.new(0, 10, 0, 10)
+statusDot.ZIndex = 3
+createCorner(statusDot, 5)
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Parent = topPanel
+statusLabel.Position = UDim2.new(0.5, 28, 0, 0)
+statusLabel.Size = UDim2.new(0.5, -35, 1, 0)
+statusLabel.BackgroundTransparency = 1
+statusLabel.TextColor3 = Theme.Red
+statusLabel.Font = Enum.Font.GothamBold
+statusLabel.TextSize = 11
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.Text = "OFF"
+statusLabel.ZIndex = 3
+
+--// STATS
+local statsLabel = Instance.new("TextLabel")
+statsLabel.Parent = content
+statsLabel.Position = UDim2.new(0.5, 0, 0, 65)
+statsLabel.Size = UDim2.new(0, UI_WIDTH - 20, 0, 18)
+statsLabel.AnchorPoint = Vector2.new(0.5, 0)
+statsLabel.BackgroundTransparency = 1
+statsLabel.Text = "Runtime: 0s | FOV: " .. MAX_FOV_RADIUS
+statsLabel.TextColor3 = Theme.TextDim
+statsLabel.Font = Enum.Font.Gotham
+statsLabel.TextSize = 10
+statsLabel.ZIndex = 2
+
+--// BUTTON Y TRACKER
+local nextY = 88
+
+local function createActionButton(text, color, colorDark)
+	local btn = Instance.new("TextButton")
+	btn.Parent = content
+	btn.Position = UDim2.new(0.5, 0, 0, nextY)
+	btn.Size = UDim2.new(0, UI_WIDTH - 20, 0, BUTTON_HEIGHT)
+	btn.AnchorPoint = Vector2.new(0.5, 0)
+	btn.BackgroundColor3 = color
+	btn.TextColor3 = Color3.fromRGB(15, 5, 5)
+	btn.Font = Enum.Font.GothamBlack
+	btn.TextSize = 13
+	btn.Text = text
+	btn.AutoButtonColor = false
+	btn.ZIndex = 2
+	createCorner(btn, 8)
+	createStroke(btn, colorDark, 1.5)
+
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.1), {
+			BackgroundColor3 = Color3.new(
+				math.min(color.R + 0.1, 1),
+				math.min(color.G + 0.1, 1),
+				math.min(color.B + 0.1, 1)
+			)
+		}):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.1), {BackgroundColor3 = color}):Play()
+	end)
+	btn.MouseButton1Down:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.08), {
+			Size = UDim2.new(0, UI_WIDTH - 26, 0, BUTTON_HEIGHT - 4)
+		}):Play()
+	end)
+	btn.MouseButton1Up:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.15, Enum.EasingStyle.Back), {
+			Size = UDim2.new(0, UI_WIDTH - 20, 0, BUTTON_HEIGHT)
+		}):Play()
+	end)
+
+	nextY = nextY + BUTTON_HEIGHT + 6
+	return btn
+end
+
+--// 3 MAIN BUTTONS
+local normalBtn = createActionButton("🎯 NORMAL FIRE: OFF", Theme.Gold, Theme.GoldDark)
+local loopBtn = createActionButton("🔄 LOOP KILL: OFF", Theme.Orange, Theme.OrangeDark)
+local onoffBtn = createActionButton("⚡ SILENT AIM: OFF", Theme.Red, Color3.fromRGB(160, 50, 50))
+
+--// ─── FOV SLIDER PANEL ─────────────────────────────────────────────────
+nextY = nextY + 4
+
+local fovPanel = Instance.new("Frame")
+fovPanel.Parent = content
+fovPanel.Position = UDim2.new(0.5, 0, 0, nextY)
+fovPanel.Size = UDim2.new(0, UI_WIDTH - 20, 0, 62)
+fovPanel.AnchorPoint = Vector2.new(0.5, 0)
+fovPanel.BackgroundColor3 = Theme.Panel
+fovPanel.ZIndex = 2
+createCorner(fovPanel, 8)
+createStroke(fovPanel, Theme.Cyan, 1.5)
+
+local fovTitleLabel = Instance.new("TextLabel")
+fovTitleLabel.Parent = fovPanel
+fovTitleLabel.Position = UDim2.new(0, 10, 0, 4)
+fovTitleLabel.Size = UDim2.new(0.6, -10, 0, 14)
+fovTitleLabel.BackgroundTransparency = 1
+fovTitleLabel.Text = "◎ FOV RADIUS"
+fovTitleLabel.TextColor3 = Theme.Cyan
+fovTitleLabel.Font = Enum.Font.GothamBold
+fovTitleLabel.TextSize = 10
+fovTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+fovTitleLabel.ZIndex = 3
+
+local fovValueLabel = Instance.new("TextLabel")
+fovValueLabel.Parent = fovPanel
+fovValueLabel.Position = UDim2.new(0.6, 0, 0, 4)
+fovValueLabel.Size = UDim2.new(0.4, -10, 0, 14)
+fovValueLabel.BackgroundTransparency = 1
+fovValueLabel.Text = tostring(MAX_FOV_RADIUS)
+fovValueLabel.TextColor3 = Theme.Text
+fovValueLabel.Font = Enum.Font.GothamBlack
+fovValueLabel.TextSize = 12
+fovValueLabel.TextXAlignment = Enum.TextXAlignment.Right
+fovValueLabel.ZIndex = 3
+
+local sliderTrack = Instance.new("Frame")
+sliderTrack.Parent = fovPanel
+sliderTrack.Position = UDim2.new(0, 10, 0, 24)
+sliderTrack.Size = UDim2.new(1, -20, 0, 8)
+sliderTrack.BackgroundColor3 = Theme.Background
+sliderTrack.ZIndex = 3
+createCorner(sliderTrack, 4)
+createStroke(sliderTrack, Theme.CyanDark, 1)
+
+local sliderFill = Instance.new("Frame")
+sliderFill.Parent = sliderTrack
+sliderFill.Position = UDim2.new(0, 0, 0, 0)
+sliderFill.Size = UDim2.new((MAX_FOV_RADIUS - MIN_FOV) / (MAX_FOV - MIN_FOV), 0, 1, 0)
+sliderFill.BackgroundColor3 = Theme.Cyan
+sliderFill.ZIndex = 4
+sliderFill.BorderSizePixel = 0
+createCorner(sliderFill, 4)
+
+local sliderKnob = Instance.new("Frame")
+sliderKnob.Parent = sliderTrack
+sliderKnob.Size = UDim2.new(0, 16, 0, 16)
+sliderKnob.Position = UDim2.new((MAX_FOV_RADIUS - MIN_FOV) / (MAX_FOV - MIN_FOV), -8, 0.5, -8)
+sliderKnob.BackgroundColor3 = Theme.Text
+sliderKnob.ZIndex = 5
+createCorner(sliderKnob, 8)
+createStroke(sliderKnob, Theme.Cyan, 2)
+
+local fovInputFrame = Instance.new("Frame")
+fovInputFrame.Parent = fovPanel
+fovInputFrame.Position = UDim2.new(0, 10, 0, 36)
+fovInputFrame.Size = UDim2.new(0, 60, 0, 20)
+fovInputFrame.BackgroundColor3 = Theme.Background
+fovInputFrame.ZIndex = 3
+createCorner(fovInputFrame, 4)
+createStroke(fovInputFrame, Theme.Cyan, 1)
+
+local fovInput = Instance.new("TextBox")
+fovInput.Parent = fovInputFrame
+fovInput.Position = UDim2.new(0, 4, 0, 0)
+fovInput.Size = UDim2.new(1, -8, 1, 0)
+fovInput.BackgroundTransparency = 1
+fovInput.Text = tostring(MAX_FOV_RADIUS)
+fovInput.TextColor3 = Theme.Text
+fovInput.PlaceholderText = "FOV"
+fovInput.PlaceholderColor3 = Theme.TextDim
+fovInput.Font = Enum.Font.GothamBold
+fovInput.TextSize = 10
+fovInput.ClearTextOnFocus = true
+fovInput.ZIndex = 4
+
+local presetValues = {50, 100, 250, 500}
+local presetStartX = 78
+
+for i, val in ipairs(presetValues) do
+	local presetBtn = Instance.new("TextButton")
+	presetBtn.Parent = fovPanel
+	presetBtn.Position = UDim2.new(0, presetStartX + (i-1) * 46, 0, 36)
+	presetBtn.Size = UDim2.new(0, 42, 0, 20)
+	presetBtn.BackgroundColor3 = Theme.Panel
+	presetBtn.Font = Enum.Font.GothamBold
+	presetBtn.TextColor3 = Theme.TextDim
+	presetBtn.TextSize = 9
+	presetBtn.Text = tostring(val)
+	presetBtn.AutoButtonColor = false
+	presetBtn.ZIndex = 4
+	createCorner(presetBtn, 4)
+	createStroke(presetBtn, Theme.CyanDark, 1)
+
+	presetBtn.MouseEnter:Connect(function()
+		tweenColor(presetBtn, "BackgroundColor3", Theme.CyanDark, 0.1)
+		tweenColor(presetBtn, "TextColor3", Theme.Text, 0.1)
+	end)
+	presetBtn.MouseLeave:Connect(function()
+		tweenColor(presetBtn, "BackgroundColor3", Theme.Panel, 0.1)
+		tweenColor(presetBtn, "TextColor3", Theme.TextDim, 0.1)
+	end)
+	presetBtn.MouseButton1Click:Connect(function()
+		MAX_FOV_RADIUS = val
+		fovInput.Text = tostring(val)
+		fovValueLabel.Text = tostring(val)
+		local pct = (val - MIN_FOV) / (MAX_FOV - MIN_FOV)
+		pct = math.clamp(pct, 0, 1)
+		TweenService:Create(sliderFill, TweenInfo.new(0.15), {Size = UDim2.new(pct, 0, 1, 0)}):Play()
+		TweenService:Create(sliderKnob, TweenInfo.new(0.15), {Position = UDim2.new(pct, -8, 0.5, -8)}):Play()
+		notify("FOV", "Set to " .. val, 1.5, "fov")
+	end)
+end
+
+local function updateFovFromPercent(pct)
+	pct = math.clamp(pct, 0, 1)
+	local val = math.floor(MIN_FOV + pct * (MAX_FOV - MIN_FOV))
+	MAX_FOV_RADIUS = val
+	fovValueLabel.Text = tostring(val)
+	fovInput.Text = tostring(val)
+	sliderFill.Size = UDim2.new(pct, 0, 1, 0)
+	sliderKnob.Position = UDim2.new(pct, -8, 0.5, -8)
+end
+
+local sliderDragging = false
+
+local sliderButton = Instance.new("TextButton")
+sliderButton.Parent = sliderTrack
+sliderButton.Size = UDim2.new(1, 0, 1, 10)
+sliderButton.Position = UDim2.new(0, 0, 0, -5)
+sliderButton.BackgroundTransparency = 1
+sliderButton.Text = ""
+sliderButton.ZIndex = 6
+
+sliderButton.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		sliderDragging = true
+		local trackAbsPos = sliderTrack.AbsolutePosition.X
+		local trackAbsSize = sliderTrack.AbsoluteSize.X
+		local pct = (input.Position.X - trackAbsPos) / trackAbsSize
+		updateFovFromPercent(pct)
+	end
+end)
+
+sliderButton.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		sliderDragging = false
+	end
+end)
+
+UIS.InputChanged:Connect(function(input)
+	if sliderDragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
+		local trackAbsPos = sliderTrack.AbsolutePosition.X
+		local trackAbsSize = sliderTrack.AbsoluteSize.X
+		local pct = (input.Position.X - trackAbsPos) / trackAbsSize
+		updateFovFromPercent(pct)
+	end
+end)
+
+UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		sliderDragging = false
+	end
+end)
+
+fovInput.FocusLost:Connect(function(enterPressed)
+	local val = tonumber(fovInput.Text)
+	if val then
+		val = math.clamp(math.floor(val), MIN_FOV, MAX_FOV)
+		MAX_FOV_RADIUS = val
+		fovInput.Text = tostring(val)
+		fovValueLabel.Text = tostring(val)
+		local pct = (val - MIN_FOV) / (MAX_FOV - MIN_FOV)
+		TweenService:Create(sliderFill, TweenInfo.new(0.15), {Size = UDim2.new(pct, 0, 1, 0)}):Play()
+		TweenService:Create(sliderKnob, TweenInfo.new(0.15), {Position = UDim2.new(pct, -8, 0.5, -8)}):Play()
+		notify("FOV", "Set to " .. val, 1.5, "fov")
+	else
+		fovInput.Text = tostring(MAX_FOV_RADIUS)
+		notify("FOV", "Invalid number!", 1.5, "error")
+	end
+end)
+
+nextY = nextY + 62 + 6
+
+--// ─── BLAME PANEL ───────────────────────────────────────────────────────
+nextY = nextY + 2
+
+local blamePanel = Instance.new("Frame")
+blamePanel.Parent = content
+blamePanel.Position = UDim2.new(0.5, 0, 0, nextY)
+blamePanel.Size = UDim2.new(0, UI_WIDTH - 20, 0, 62)
+blamePanel.AnchorPoint = Vector2.new(0.5, 0)
+blamePanel.BackgroundColor3 = Theme.Panel
+blamePanel.ZIndex = 2
+createCorner(blamePanel, 8)
+createStroke(blamePanel, Theme.Orange, 1.5)
+
+local blameLabel = Instance.new("TextLabel")
+blameLabel.Parent = blamePanel
+blameLabel.Position = UDim2.new(0, 10, 0, 4)
+blameLabel.Size = UDim2.new(1, -20, 0, 14)
+blameLabel.BackgroundTransparency = 1
+blameLabel.Text = "☠ BLAME (kill appears from this player)"
+blameLabel.TextColor3 = Theme.Orange
+blameLabel.Font = Enum.Font.GothamBold
+blameLabel.TextSize = 9
+blameLabel.TextXAlignment = Enum.TextXAlignment.Left
+blameLabel.ZIndex = 3
+
+local blameInputFrame = Instance.new("Frame")
+blameInputFrame.Parent = blamePanel
+blameInputFrame.Position = UDim2.new(0, 8, 0, 20)
+blameInputFrame.Size = UDim2.new(1, -80, 0, 26)
+blameInputFrame.BackgroundColor3 = Theme.Background
+blameInputFrame.ZIndex = 3
+createCorner(blameInputFrame, 6)
+createStroke(blameInputFrame, Theme.Orange, 1)
+
+local blameInput = Instance.new("TextBox")
+blameInput.Parent = blameInputFrame
+blameInput.Position = UDim2.new(0, 6, 0, 0)
+blameInput.Size = UDim2.new(1, -12, 1, 0)
+blameInput.BackgroundTransparency = 1
+blameInput.PlaceholderText = "Blame player name..."
+blameInput.PlaceholderColor3 = Theme.TextDim
+blameInput.Text = "Dih"
+blameInput.TextColor3 = Theme.Text
+blameInput.Font = Enum.Font.Gotham
+blameInput.TextSize = 11
+blameInput.TextXAlignment = Enum.TextXAlignment.Left
+blameInput.ClearTextOnFocus = false
+blameInput.ZIndex = 4
+
+--// PLAYER LIST BUTTON (replaces USE SELF)
+local playerListBtn = Instance.new("TextButton")
+playerListBtn.Parent = blamePanel
+playerListBtn.Position = UDim2.new(1, -68, 0, 20)
+playerListBtn.Size = UDim2.new(0, 62, 0, 26)
+playerListBtn.BackgroundColor3 = Theme.Panel
+playerListBtn.Font = Enum.Font.GothamBold
+playerListBtn.TextColor3 = Theme.TextDim
+playerListBtn.TextSize = 9
+playerListBtn.Text = "👤 LIST"
+playerListBtn.AutoButtonColor = false
+playerListBtn.ZIndex = 4
+createCorner(playerListBtn, 6)
+createStroke(playerListBtn, Theme.Orange, 1)
+
+local blameStatusLabel = Instance.new("TextLabel")
+blameStatusLabel.Parent = blamePanel
+blameStatusLabel.Position = UDim2.new(0, 10, 0, 48)
+blameStatusLabel.Size = UDim2.new(1, -20, 0, 12)
+blameStatusLabel.BackgroundTransparency = 1
+blameStatusLabel.Text = "Blaming: Dih"
+blameStatusLabel.TextColor3 = Theme.Orange
+blameStatusLabel.Font = Enum.Font.Gotham
+blameStatusLabel.TextSize = 9
+blameStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+blameStatusLabel.ZIndex = 3
+
+nextY = nextY + 62 + 6
+
+blameInput:GetPropertyChangedSignal("Text"):Connect(function()
+	local txt = blameInput.Text
+	blameNameOverride = txt == "" and nil or txt
+	blameStatusLabel.Text = txt == "" and "Blaming: SELF (no name)" or ("Blaming: " .. txt)
+	if txt ~= "" then
+		TweenService:Create(blameStatusLabel, TweenInfo.new(0.15), {TextColor3 = Theme.Orange}):Play()
+		TweenService:Create(blameInputFrame, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(50, 25, 5)}):Play()
+	else
+		TweenService:Create(blameStatusLabel, TweenInfo.new(0.15), {TextColor3 = Theme.TextDim}):Play()
+		TweenService:Create(blameInputFrame, TweenInfo.new(0.15), {BackgroundColor3 = Theme.Background}):Play()
+	end
+end)
+
+playerListBtn.MouseEnter:Connect(function()
+	tweenColor(playerListBtn, "BackgroundColor3", Theme.OrangeDark, 0.1)
+	tweenColor(playerListBtn, "TextColor3", Theme.Text, 0.1)
+end)
+playerListBtn.MouseLeave:Connect(function()
+	tweenColor(playerListBtn, "BackgroundColor3", Theme.Panel, 0.1)
+	tweenColor(playerListBtn, "TextColor3", Theme.TextDim, 0.1)
+end)
+
+--// ─── PLAYER LIST GUI (popup) ───────────────────────────────────────────
+local playerListGui = nil
+local playerListOpen = false
+
+local function closePlayerList()
+	if playerListGui and playerListGui.Parent then
+		local plFrame = playerListGui:FindFirstChild("PLFrame")
+		local plBackdrop = playerListGui:FindFirstChild("PLBackdrop")
+		if plFrame then
+			TweenService:Create(plFrame, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+				Size = UDim2.new(0, 0, 0, 0),
+				Position = UDim2.new(0.5, 0, 0.5, 0)
+			}):Play()
+		end
+		if plBackdrop then
+			TweenService:Create(plBackdrop, TweenInfo.new(0.2), {BackgroundTransparency = 1}):Play()
+		end
+		wait(0.2)
+		if playerListGui and playerListGui.Parent then
+			playerListGui:Destroy()
+		end
+	end
+	playerListGui = nil
+	playerListOpen = false
+end
+
+local function populatePlayerList(scrollFrame)
+	-- Clear existing
+	for _, child in ipairs(scrollFrame:GetChildren()) do
+		if child:IsA("TextButton") then
+			child:Destroy()
+		end
+	end
+
+	local allPlayers = Players:GetPlayers()
+	local btnHeight = 36
+	local padding = 4
+
+	-- Sort alphabetically
+	table.sort(allPlayers, function(a, b)
+		return a.Name:lower() < b.Name:lower()
+	end)
+
+	for i, plr in ipairs(allPlayers) do
+		local isCurrentBlame = (blameNameOverride and blameNameOverride == plr.Name)
+		local isSelf = (plr == player)
+
+		local pBtn = Instance.new("TextButton")
+		pBtn.Parent = scrollFrame
+		pBtn.Size = UDim2.new(1, -12, 0, btnHeight)
+		pBtn.Position = UDim2.new(0, 6, 0, (i-1) * (btnHeight + padding) + 4)
+		pBtn.BackgroundColor3 = isCurrentBlame and Theme.OrangeDark or Theme.Panel
+		pBtn.Font = Enum.Font.GothamBold
+		pBtn.TextSize = 11
+		pBtn.AutoButtonColor = false
+		pBtn.ZIndex = 12
+		createCorner(pBtn, 6)
+
+		-- Player status
+		local aliveStatus = isAlive(plr)
+		local statusIcon = aliveStatus and "🟢" or "🔴"
+		local selfTag = isSelf and " (YOU)" or ""
+		local blameTag = isCurrentBlame and " ☠" or ""
+
+		pBtn.Text = statusIcon .. " " .. plr.Name .. selfTag .. blameTag
+		pBtn.TextColor3 = isCurrentBlame and Theme.Text or (isSelf and Theme.Gold or Theme.TextDim)
+		pBtn.TextXAlignment = Enum.TextXAlignment.Left
+
+		local padding2 = Instance.new("UIPadding")
+		padding2.Parent = pBtn
+		padding2.PaddingLeft = UDim.new(0, 8)
+
+		if isCurrentBlame then
+			createStroke(pBtn, Theme.Orange, 2)
+		else
+			createStroke(pBtn, Theme.GoldDark, 1)
+		end
+
+		-- Display name subtitle
+		if plr.DisplayName ~= plr.Name then
+			local displayLbl = Instance.new("TextLabel")
+			displayLbl.Parent = pBtn
+			displayLbl.BackgroundTransparency = 1
+			displayLbl.Position = UDim2.new(0, 0, 0.55, 0)
+			displayLbl.Size = UDim2.new(1, -8, 0.45, 0)
+			displayLbl.Font = Enum.Font.Gotham
+			displayLbl.TextSize = 9
+			displayLbl.TextColor3 = Theme.TextDim
+			displayLbl.TextXAlignment = Enum.TextXAlignment.Left
+			displayLbl.Text = "  Display: " .. plr.DisplayName
+			displayLbl.ZIndex = 13
+		end
+
+		-- Hover effects
+		pBtn.MouseEnter:Connect(function()
+			if not (blameNameOverride and blameNameOverride == plr.Name) then
+				TweenService:Create(pBtn, TweenInfo.new(0.1), {BackgroundColor3 = Theme.HeaderDark}):Play()
+				TweenService:Create(pBtn, TweenInfo.new(0.1), {TextColor3 = Theme.Text}):Play()
+			end
+		end)
+		pBtn.MouseLeave:Connect(function()
+			if not (blameNameOverride and blameNameOverride == plr.Name) then
+				TweenService:Create(pBtn, TweenInfo.new(0.1), {BackgroundColor3 = Theme.Panel}):Play()
+				TweenService:Create(pBtn, TweenInfo.new(0.1), {TextColor3 = isSelf and Theme.Gold or Theme.TextDim}):Play()
+			end
+		end)
+
+		-- Click to select as blame target
+		pBtn.MouseButton1Click:Connect(function()
+			blameInput.Text = plr.Name
+			blameNameOverride = plr.Name
+			notify("Blame", "Now blaming: " .. plr.Name, 2, "blame")
+
+			-- Flash effect
+			TweenService:Create(pBtn, TweenInfo.new(0.1), {BackgroundColor3 = Theme.Green}):Play()
+			wait(0.15)
+			TweenService:Create(pBtn, TweenInfo.new(0.1), {BackgroundColor3 = Theme.OrangeDark}):Play()
+
+			-- Close after short delay
+			wait(0.3)
+			closePlayerList()
+		end)
+	end
+
+	-- Update canvas size
+	local totalHeight = #allPlayers * (btnHeight + padding) + 8
+	scrollFrame.CanvasSize = UDim2.new(0, 0, 0, totalHeight)
+end
+
+local function openPlayerList()
+	if playerListOpen then
+		closePlayerList()
+		return
+	end
+	playerListOpen = true
+
+	playerListGui = Instance.new("ScreenGui")
+	playerListGui.Name = "PlayerListSelector"
+	playerListGui.ResetOnSpawn = false
+	playerListGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	playerListGui.Parent = player.PlayerGui
+
+	-- Backdrop
+	local backdrop = Instance.new("Frame")
+	backdrop.Name = "PLBackdrop"
+	backdrop.Parent = playerListGui
+	backdrop.Size = UDim2.new(1, 0, 1, 0)
+	backdrop.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	backdrop.BackgroundTransparency = 1
+	backdrop.BorderSizePixel = 0
+	backdrop.ZIndex = 8
+
+	local backdropBtn = Instance.new("TextButton")
+	backdropBtn.Parent = backdrop
+	backdropBtn.Size = UDim2.new(1, 0, 1, 0)
+	backdropBtn.BackgroundTransparency = 1
+	backdropBtn.Text = ""
+	backdropBtn.ZIndex = 8
+	backdropBtn.MouseButton1Click:Connect(function()
+		closePlayerList()
+	end)
+
+	-- Main frame
+	local listWidth = isMobile and 240 or 280
+	local listHeight = isMobile and 320 or 380
+
+	local plFrame = Instance.new("Frame")
+	plFrame.Name = "PLFrame"
+	plFrame.Parent = playerListGui
+	plFrame.Size = UDim2.new(0, 0, 0, 0)
+	plFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	plFrame.BackgroundColor3 = Theme.Background
+	plFrame.BorderSizePixel = 0
+	plFrame.ZIndex = 9
+	plFrame.ClipsDescendants = true
+	createCorner(plFrame, 10)
+	createStroke(plFrame, Theme.Orange, 2)
+
+	-- Header
+	local plHeader = Instance.new("Frame")
+	plHeader.Parent = plFrame
+	plHeader.Size = UDim2.new(1, 0, 0, 42)
+	plHeader.BackgroundColor3 = Theme.Header
+	plHeader.BorderSizePixel = 0
+	plHeader.ZIndex = 10
+	createCorner(plHeader, 10)
+
+	local plHeaderFix = Instance.new("Frame")
+	plHeaderFix.Parent = plHeader
+	plHeaderFix.BackgroundColor3 = Theme.Header
+	plHeaderFix.Position = UDim2.new(0, 0, 1, -8)
+	plHeaderFix.Size = UDim2.new(1, 0, 0, 8)
+	plHeaderFix.BorderSizePixel = 0
+	plHeaderFix.ZIndex = 10
+
+	local plGoldLine = Instance.new("Frame")
+	plGoldLine.Parent = plHeader
+	plGoldLine.BackgroundColor3 = Theme.Orange
+	plGoldLine.Position = UDim2.new(0, 0, 1, -2)
+	plGoldLine.Size = UDim2.new(1, 0, 0, 2)
+	plGoldLine.BorderSizePixel = 0
+	plGoldLine.ZIndex = 11
+
+	local plTitle = Instance.new("TextLabel")
+	plTitle.Parent = plHeader
+	plTitle.Size = UDim2.new(1, -80, 1, 0)
+	plTitle.Position = UDim2.new(0, 12, 0, 0)
+	plTitle.BackgroundTransparency = 1
+	plTitle.Text = "👤 SELECT BLAME TARGET"
+	plTitle.TextColor3 = Theme.Text
+	plTitle.Font = Enum.Font.GothamBlack
+	plTitle.TextSize = 12
+	plTitle.TextXAlignment = Enum.TextXAlignment.Left
+	plTitle.ZIndex = 11
+
+	-- Player count
+	local plCount = Instance.new("TextLabel")
+	plCount.Parent = plHeader
+	plCount.Size = UDim2.new(0, 40, 0, 20)
+	plCount.Position = UDim2.new(1, -110, 0.5, -10)
+	plCount.BackgroundColor3 = Theme.Panel
+	plCount.Font = Enum.Font.GothamBold
+	plCount.TextColor3 = Theme.TextDim
+	plCount.TextSize = 9
+	plCount.Text = tostring(#Players:GetPlayers())
+	plCount.ZIndex = 11
+	createCorner(plCount, 4)
+
+	-- Refresh button
+	local refreshBtn = Instance.new("TextButton")
+	refreshBtn.Parent = plHeader
+	refreshBtn.Size = UDim2.new(0, 30, 0, 30)
+	refreshBtn.Position = UDim2.new(1, -68, 0.5, -15)
+	refreshBtn.Text = "🔄"
+	refreshBtn.BackgroundColor3 = Theme.HeaderDark
+	refreshBtn.Font = Enum.Font.GothamBold
+	refreshBtn.TextColor3 = Theme.Text
+	refreshBtn.TextSize = 14
+	refreshBtn.AutoButtonColor = false
+	refreshBtn.ZIndex = 12
+	createCorner(refreshBtn, 6)
+
+	refreshBtn.MouseEnter:Connect(function()
+		tweenColor(refreshBtn, "BackgroundColor3", Theme.Panel, 0.1)
+	end)
+	refreshBtn.MouseLeave:Connect(function()
+		tweenColor(refreshBtn, "BackgroundColor3", Theme.HeaderDark, 0.1)
+	end)
+
+	-- Close button
+	local plCloseBtn = Instance.new("TextButton")
+	plCloseBtn.Parent = plHeader
+	plCloseBtn.Size = UDim2.new(0, 30, 0, 30)
+	plCloseBtn.Position = UDim2.new(1, -35, 0.5, -15)
+	plCloseBtn.Text = "X"
+	plCloseBtn.BackgroundColor3 = Theme.Red
+	plCloseBtn.Font = Enum.Font.GothamBlack
+	plCloseBtn.TextColor3 = Theme.Text
+	plCloseBtn.TextSize = 12
+	plCloseBtn.AutoButtonColor = false
+	plCloseBtn.ZIndex = 12
+	createCorner(plCloseBtn, 6)
+
+	plCloseBtn.MouseEnter:Connect(function()
+		tweenColor(plCloseBtn, "BackgroundColor3", Theme.RedLight, 0.1)
+	end)
+	plCloseBtn.MouseLeave:Connect(function()
+		tweenColor(plCloseBtn, "BackgroundColor3", Theme.Red, 0.1)
+	end)
+	plCloseBtn.MouseButton1Click:Connect(function()
+		closePlayerList()
+	end)
+
+	-- Search bar
+	local searchFrame = Instance.new("Frame")
+	searchFrame.Parent = plFrame
+	searchFrame.Position = UDim2.new(0, 8, 0, 48)
+	searchFrame.Size = UDim2.new(1, -16, 0, 26)
+	searchFrame.BackgroundColor3 = Theme.Panel
+	searchFrame.ZIndex = 10
+	createCorner(searchFrame, 6)
+	createStroke(searchFrame, Theme.OrangeDark, 1)
+
+	local searchInput = Instance.new("TextBox")
+	searchInput.Parent = searchFrame
+	searchInput.Position = UDim2.new(0, 24, 0, 0)
+	searchInput.Size = UDim2.new(1, -30, 1, 0)
+	searchInput.BackgroundTransparency = 1
+	searchInput.PlaceholderText = "Search player..."
+	searchInput.PlaceholderColor3 = Theme.TextDim
+	searchInput.Text = ""
+	searchInput.TextColor3 = Theme.Text
+	searchInput.Font = Enum.Font.Gotham
+	searchInput.TextSize = 10
+	searchInput.TextXAlignment = Enum.TextXAlignment.Left
+	searchInput.ClearTextOnFocus = false
+	searchInput.ZIndex = 11
+
+	local searchIcon = Instance.new("TextLabel")
+	searchIcon.Parent = searchFrame
+	searchIcon.Position = UDim2.new(0, 6, 0, 0)
+	searchIcon.Size = UDim2.new(0, 16, 1, 0)
+	searchIcon.BackgroundTransparency = 1
+	searchIcon.Text = "🔍"
+	searchIcon.TextSize = 10
+	searchIcon.Font = Enum.Font.Gotham
+	searchIcon.TextColor3 = Theme.TextDim
+	searchIcon.ZIndex = 11
+
+	-- Scroll frame for player list
+	local scrollFrame = Instance.new("ScrollingFrame")
+	scrollFrame.Parent = plFrame
+	scrollFrame.Position = UDim2.new(0, 4, 0, 78)
+	scrollFrame.Size = UDim2.new(1, -8, 1, -82)
+	scrollFrame.BackgroundTransparency = 1
+	scrollFrame.BorderSizePixel = 0
+	scrollFrame.ScrollBarThickness = 4
+	scrollFrame.ScrollBarImageColor3 = Theme.Orange
+	scrollFrame.ZIndex = 10
+	scrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+	scrollFrame.AutomaticCanvasSize = Enum.AutomaticSize.None
+
+	-- Populate
+	populatePlayerList(scrollFrame)
+
+	-- Refresh button logic
+	refreshBtn.MouseButton1Click:Connect(function()
+		-- Spin animation
+		spawn(function()
+			for i = 1, 12 do
+				refreshBtn.Rotation = refreshBtn.Rotation + 30
+				wait(0.02)
+			end
+			refreshBtn.Rotation = 0
+		end)
+
+		populatePlayerList(scrollFrame)
+		plCount.Text = tostring(#Players:GetPlayers())
+		notify("Player List", "Refreshed! " .. #Players:GetPlayers() .. " players", 1.5, "player")
+	end)
+
+	-- Search filter
+	searchInput:GetPropertyChangedSignal("Text"):Connect(function()
+		local query = searchInput.Text:lower()
+		for _, child in ipairs(scrollFrame:GetChildren()) do
+			if child:IsA("TextButton") then
+				if query == "" then
+					child.Visible = true
+				else
+					local nameInBtn = child.Text:lower()
+					child.Visible = nameInBtn:find(query, 1, true) ~= nil
+				end
+			end
+		end
+	end)
+
+	-- Animate in
+	TweenService:Create(backdrop, TweenInfo.new(0.2), {BackgroundTransparency = 0.5}):Play()
+	TweenService:Create(plFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, listWidth, 0, listHeight),
+		Position = UDim2.new(0.5, -listWidth/2, 0.5, -listHeight/2)
+	}):Play()
+end
+
+-- Connect player list button
+playerListBtn.MouseButton1Click:Connect(function()
+	openPlayerList()
+end)
+
+--// ─── KILL SELF BUTTON ──────────────────────────────────────────────────
+nextY = nextY + 2
+
+local killSelfBtn = Instance.new("TextButton")
+killSelfBtn.Parent = content
+killSelfBtn.Position = UDim2.new(0.5, 0, 0, nextY)
+killSelfBtn.Size = UDim2.new(0, UI_WIDTH - 20, 0, BUTTON_HEIGHT)
+killSelfBtn.AnchorPoint = Vector2.new(0.5, 0)
+killSelfBtn.BackgroundColor3 = Theme.Purple
+killSelfBtn.TextColor3 = Color3.fromRGB(15, 5, 5)
+killSelfBtn.Font = Enum.Font.GothamBlack
+killSelfBtn.TextSize = 13
+killSelfBtn.Text = "💀 KILL SELF"
+killSelfBtn.AutoButtonColor = false
+killSelfBtn.ZIndex = 2
+createCorner(killSelfBtn, 8)
+createStroke(killSelfBtn, Theme.PurpleDark, 1.5)
+
+killSelfBtn.MouseEnter:Connect(function()
+	TweenService:Create(killSelfBtn, TweenInfo.new(0.1), {
+		BackgroundColor3 = Color3.new(
+			math.min(Theme.Purple.R + 0.1, 1),
+			math.min(Theme.Purple.G + 0.1, 1),
+			math.min(Theme.Purple.B + 0.1, 1)
+		)
+	}):Play()
+end)
+killSelfBtn.MouseLeave:Connect(function()
+	TweenService:Create(killSelfBtn, TweenInfo.new(0.1), {BackgroundColor3 = Theme.Purple}):Play()
+end)
+killSelfBtn.MouseButton1Down:Connect(function()
+	TweenService:Create(killSelfBtn, TweenInfo.new(0.08), {
+		Size = UDim2.new(0, UI_WIDTH - 26, 0, BUTTON_HEIGHT - 4)
+	}):Play()
+end)
+killSelfBtn.MouseButton1Up:Connect(function()
+	TweenService:Create(killSelfBtn, TweenInfo.new(0.15, Enum.EasingStyle.Back), {
+		Size = UDim2.new(0, UI_WIDTH - 20, 0, BUTTON_HEIGHT)
+	}):Play()
+end)
+
+killSelfBtn.MouseButton1Click:Connect(function()
+	if not isAlive(player) then
+		notify("Kill Self", "You're already dead!", 2, "error")
+		return
+	end
+	local success = fireAtSelf()
+	if success ~= false then
+		local bname = blameNameOverride and blameNameOverride ~= "" and blameNameOverride or "SELF"
+		notify("Kill Self", "Fired at yourself! Blame: " .. bname, 2.5, "special")
+		TweenService:Create(killSelfBtn, TweenInfo.new(0.1), {BackgroundColor3 = Theme.Red}):Play()
+		wait(0.2)
+		TweenService:Create(killSelfBtn, TweenInfo.new(0.2), {BackgroundColor3 = Theme.Purple}):Play()
+	else
+		notify("Kill Self", "Failed — check if you're alive and have M40", 2, "error")
+	end
+end)
+
+nextY = nextY + BUTTON_HEIGHT + 6
+
+--// CREDITS
+local credits = Instance.new("TextButton")
+credits.Parent = content
+credits.Position = UDim2.new(0.5, 0, 1, -18)
+credits.Size = UDim2.new(1, 0, 0, 16)
+credits.AnchorPoint = Vector2.new(0.5, 0)
+credits.BackgroundTransparency = 1
+credits.Text = "Soviet Hub v2.4 | ☠ Dih"
+credits.TextColor3 = Theme.TextDim
+credits.Font = Enum.Font.Gotham
+credits.TextSize = 9
+credits.ZIndex = 2
+credits.AutoButtonColor = false
+
+credits.MouseEnter:Connect(function()
+	if not easterEggActivated then
+		TweenService:Create(credits, TweenInfo.new(0.15), {TextColor3 = Theme.Gold}):Play()
+	end
+end)
+credits.MouseLeave:Connect(function()
+	if not easterEggActivated then
+		TweenService:Create(credits, TweenInfo.new(0.15), {TextColor3 = Theme.TextDim}):Play()
+	end
+end)
+credits.MouseButton1Click:Connect(function()
+	easterEggClicks = easterEggClicks + 1
+	TweenService:Create(credits, TweenInfo.new(0.05), {TextSize = 11}):Play()
+	wait(0.05)
+	TweenService:Create(credits, TweenInfo.new(0.08), {TextSize = 9}):Play()
+
+	if easterEggClicks >= 3 and not easterEggActivated then
+		easterEggActivated = true
+		notify("❤ Credits", "Made by man_idk312 (mr_pekob alt)", 5, "easter")
+		spawn(function()
+			local idx = 1
+			while credits and credits.Parent and easterEggActivated do
+				TweenService:Create(credits, TweenInfo.new(0.2), {TextColor3 = Theme.Rainbow[idx]}):Play()
+				idx = idx % #Theme.Rainbow + 1
+				wait(0.2)
+			end
+		end)
+		credits.Text = "♪ Soviet Hub v2.4 | ☠ Dih ♪"
+		credits.Font = Enum.Font.GothamBold
+		spawn(function()
+			local rot = 0
+			while starIcon and starIcon.Parent and easterEggActivated do
+				rot = rot + 5; starIcon.Rotation = rot; wait(0.02)
+			end
+		end)
+		spawn(function()
+			local idx = 1
+			while goldAccent and goldAccent.Parent and easterEggActivated do
+				TweenService:Create(goldAccent, TweenInfo.new(0.2), {BackgroundColor3 = Theme.Rainbow[idx]}):Play()
+				TweenService:Create(mainStroke, TweenInfo.new(0.2), {Color = Theme.Rainbow[idx]}):Play()
+				idx = idx % #Theme.Rainbow + 1; wait(0.2)
+			end
+		end)
+	elseif easterEggClicks < 3 then
+		local r = 3 - easterEggClicks
+		if r == 2 then notify("Soviet Hub", "Keep clicking...", 1, "info")
+		elseif r == 1 then notify("Soviet Hub", "One more...", 1, "info") end
+	end
+end)
+
+--// STATUS UPDATE
+local function updateStatusDisplay()
+	if SILENT_AIM_ENABLED then
+		tweenColor(statusDot, "BackgroundColor3", Theme.Green, 0.2)
+		statusLabel.TextColor3 = Theme.Green
+		statusLabel.Text = LOOP_KILL_ACTIVE and "LOOP" or NORMAL_FIRE_ACTIVE and "FIRE" or "ON"
+		TweenService:Create(onoffBtn, TweenInfo.new(0.2), {BackgroundColor3 = Theme.Green}):Play()
+		onoffBtn.Text = "⚡ SILENT AIM: ON"
+	else
+		tweenColor(statusDot, "BackgroundColor3", Theme.Red, 0.2)
+		statusLabel.TextColor3 = Theme.Red
+		statusLabel.Text = "OFF"
+		TweenService:Create(onoffBtn, TweenInfo.new(0.2), {BackgroundColor3 = Theme.Red}):Play()
+		onoffBtn.Text = "⚡ SILENT AIM: OFF"
+	end
+
+	if NORMAL_FIRE_ACTIVE then
+		TweenService:Create(normalBtn, TweenInfo.new(0.2), {BackgroundColor3 = Theme.Green}):Play()
+		normalBtn.Text = "🎯 NORMAL FIRE: ON  (click to stop)"
+	else
+		TweenService:Create(normalBtn, TweenInfo.new(0.2), {BackgroundColor3 = Theme.Gold}):Play()
+		normalBtn.Text = "🎯 NORMAL FIRE: OFF"
+	end
+
+	if LOOP_KILL_ACTIVE then
+		TweenService:Create(loopBtn, TweenInfo.new(0.2), {BackgroundColor3 = Theme.Green}):Play()
+		loopBtn.Text = "🔄 LOOP KILL: ON"
+	else
+		TweenService:Create(loopBtn, TweenInfo.new(0.2), {BackgroundColor3 = Theme.Orange}):Play()
+		loopBtn.Text = "🔄 LOOP KILL: OFF"
+	end
+end
+
+local function flashKillCounter()
+	TweenService:Create(killCountLabel, TweenInfo.new(0.06), {TextColor3 = Theme.Text}):Play()
+	wait(0.06)
+	TweenService:Create(killCountLabel, TweenInfo.new(0.12), {TextColor3 = Theme.Gold}):Play()
+end
+
+--// BUTTON LOGIC
+normalBtn.MouseButton1Click:Connect(function()
+	if not SILENT_AIM_ENABLED then
+		notify("Silent Aim", "Turn ON silent aim first!", 2, "error")
+		return
+	end
+	NORMAL_FIRE_ACTIVE = not NORMAL_FIRE_ACTIVE
+	if NORMAL_FIRE_ACTIVE and LOOP_KILL_ACTIVE then LOOP_KILL_ACTIVE = false end
+	updateStatusDisplay()
+	if NORMAL_FIRE_ACTIVE then
+		local bname = blameNameOverride ~= "" and blameNameOverride or "SELF"
+		notify("Normal Fire", "ACTIVE — click to shoot! Blame: " .. bname, 2.5, "success")
+	else
+		notify("Normal Fire", "Stopped.", 1.5, "info")
+	end
+end)
+
+loopBtn.MouseButton1Click:Connect(function()
+	if not SILENT_AIM_ENABLED then
+		notify("Silent Aim", "Turn ON silent aim first!", 2, "error")
+		return
+	end
+	LOOP_KILL_ACTIVE = not LOOP_KILL_ACTIVE
+	if LOOP_KILL_ACTIVE and NORMAL_FIRE_ACTIVE then NORMAL_FIRE_ACTIVE = false end
+	updateStatusDisplay()
+	if LOOP_KILL_ACTIVE then
+		local bname = blameNameOverride ~= "" and blameNameOverride or "SELF"
+		notify("Loop Kill", "ACTIVATED! Blame: " .. bname, 2, "success")
+	else
+		notify("Loop Kill", "Stopped.", 1.5, "error")
+	end
+end)
+
+onoffBtn.MouseButton1Click:Connect(function()
+	SILENT_AIM_ENABLED = not SILENT_AIM_ENABLED
+	if not SILENT_AIM_ENABLED then
+		NORMAL_FIRE_ACTIVE = false
+		LOOP_KILL_ACTIVE = false
+	end
+	updateStatusDisplay()
+	if SILENT_AIM_ENABLED then
+		notify("Silent Aim", "ENABLED! Blame: " .. (blameNameOverride or "SELF"), 2, "success")
+	else
+		notify("Silent Aim", "DISABLED", 2, "error")
+	end
+end)
+
+--// NORMAL FIRE INPUT
+UIS.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if not scriptRunning then return end
+	if not SILENT_AIM_ENABLED or not NORMAL_FIRE_ACTIVE then return end
+
+	local isClick = (input.UserInputType == Enum.UserInputType.MouseButton1)
+	local isTouch = (input.UserInputType == Enum.UserInputType.Touch)
+
+	if isClick or isTouch then
+		local target = getTarget()
+		if target then
+			fireAtTarget(target)
+			killCount = killCount + 1
+			killCountLabel.Text = tostring(killCount)
+			spawn(flashKillCounter)
+		end
+	end
+end)
+
+--// LOOP KILL LOOP
+spawn(function()
+	while scriptRunning do
+		if SILENT_AIM_ENABLED and LOOP_KILL_ACTIVE then
+			local target = getTarget()
+			if target then
+				fireAtTarget(target)
+				killCount = killCount + 1
+				killCountLabel.Text = tostring(killCount)
+				spawn(flashKillCounter)
+			end
+			wait(0.3)
+		else
+			wait(0.1)
+		end
+	end
+end)
+
+--// MINIMIZE
+local expandedSize = UDim2.new(0, UI_WIDTH, 0, UI_HEIGHT)
+local minimizedSize = UDim2.new(0, UI_WIDTH, 0, 42)
+minimize.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	if minimized then
+		TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quint), {Size = minimizedSize}):Play()
+		minimize.Text = "+"
+	else
+		TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quint), {Size = expandedSize}):Play()
+		minimize.Text = "-"
+	end
+end)
+
+--// DRAG
+local dragging, dragStart, startPos = false, nil, nil
+header.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end)
+UIS.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(
+			startPos.X.Scale, startPos.X.Offset + delta.X,
+			startPos.Y.Scale, startPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+--// PULSE
+spawn(function()
+	while scriptRunning do
+		if SILENT_AIM_ENABLED and statusDot and statusDot.Parent then
+			TweenService:Create(statusDot, TweenInfo.new(0.4, Enum.EasingStyle.Sine), {
+				Size = UDim2.new(0, 12, 0, 12), Position = UDim2.new(0.5, 11, 0.5, -6)
+			}):Play()
+			wait(0.4)
+			if not SILENT_AIM_ENABLED then continue end
+			TweenService:Create(statusDot, TweenInfo.new(0.4, Enum.EasingStyle.Sine), {
+				Size = UDim2.new(0, 10, 0, 10), Position = UDim2.new(0.5, 12, 0.5, -5)
+			}):Play()
+			wait(0.4)
+		else
+			wait(0.2)
+		end
+	end
+end)
+
+--// STATS LOOP
+spawn(function()
+	while scriptRunning do
+		local runtime = formatTime(tick() - sessionStart)
+		local blameInfo = blameNameOverride and ("☠ " .. blameNameOverride) or "☠ SELF"
+		statsLabel.Text = string.format("Runtime: %s | K:%d | FOV:%d | %s",
+			runtime, killCount, MAX_FOV_RADIUS, blameInfo)
+		wait(1)
+	end
+end)
+
+--// ENTRANCE
+main.Size = UDim2.new(0, 0, 0, 0)
+main.Position = UDim2.new(0.5, 0, 0.65, 0)
+wait(0.1)
+TweenService:Create(main, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+	Size = expandedSize,
+	Position = UDim2.new(0.5, -UI_WIDTH/2, 0.65, -UI_HEIGHT/2)
+}):Play()
+wait(0.5)
+updateStatusDisplay()
+
+notify("Soviet Hub", "Loaded! Blaming: Dih by default", 3.5, "blame")
+notify("FOV", "FOV Radius: " .. MAX_FOV_RADIUS .. " (drag slider or type)", 3, "fov")
+
+print("[Soviet Hub v2.4] Loaded | Blame: " .. blameNameOverride)
+print("[Soviet Hub] Mode: " .. (isMobile and "MOBILE" or "PC") .. " | FOV: " .. MAX_FOV_RADIUS)
